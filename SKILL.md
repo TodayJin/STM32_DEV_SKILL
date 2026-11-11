@@ -7,15 +7,17 @@ description: |
   观测手段分层（串口探针帧/RTT 上行/RTT 下行/DWT 打点/故障现场转储/黑匣子）、**开工前对照检查
   （`preflight`：拿技能里的结论把现有工程扫一遍，机械项自动判、判不了的列人工清单）**、
   空项目脚手架（`new`：自动搭 Makefile 工程 + 按调试器配好）、串口观测（`serial`）、27 个命令、
-  --json 输出；附录 OBSERVE.md（观测手段）PITFALLS.md（113 条实战坑）与 PRACTICES.md（工程实践手册：
+  --json 输出；**调试思路（证据分级 / 只读优先 / 崩溃先取证 / 版本与后端能力）**；
+  器件级知识（寄存器与 CMSIS 纪律、中断与 NVIC、FreeRTOS、低功耗、内存与代码体积、
+  UART/I2C/SPI/CAN、看门狗与故障处理）见附录 EMBEDDED.md；附录 OBSERVE.md（观测手段）PITFALLS.md（125 条实战坑）与 PRACTICES.md（工程实践手册：
   上电时序 / 协议从站 / 控制与标定 / 状态灯 / 台架测试分层 / 上位机 / 工程流程 / 硬件板级 / 多轴差异）、
   PROBES.md（三种调试器各自的坑 / 可用工具 / 最强用法 / 降级路径）、SETUP.md（工具链怎么装、装在哪）。
   适用前提：已有 GNU Make/CMake 工程，或用 `new` 现场生成；不负责 Keil/CubeIDE 工程生成
   （那属于 stm32-development-workflow）。
 metadata:
   author: EricSun
-  version: 3.29.0
-  date: "2026-10-23"
+  version: 3.34.0
+  date: "2026-11-12"
 ---
 
 # STM32 Dev Skill（全流程生命周期版）
@@ -76,9 +78,11 @@ metadata:
 | 🚑 卡死急救 | 命令卡住/连不上/板子像死了 → 先 `cleanup` |
 | 🧰 技能自检 & 脚手架 | preflight / selftest / init-rtt / init-fault / verify |
 | 🔬 观测手段分层 | 选哪种观测通道 + 通用集成法（RTT/DWT/故障转储/黑匣子） |
+| 🔎 调试思路（证据优先） | 下结论前先看它：证据分级、变更前说清四件事、崩溃先取证、版本/后端能力 |
+| 🧱 器件级知识（EMBEDDED.md） | 寄存器/中断/RTOS/低功耗/内存与代码体积/通信协议/可靠性 —— 写驱动、上 RTOS、选型评审前 |
 | ①~⑨ 各阶段 | 具体命令（doctor/make/flash/read/rtt/blackbox…） |
 | 📋 案例复盘 | "串口收不到"一整天：错误的排查路径 |
-| 📚 附录 | `OBSERVE.md` 观测手段 / `PITFALLS.md` 113 条坑 / `PRACTICES.md` 工程实践手册（见文末） |
+| 📚 附录 | `OBSERVE.md` 观测手段 / `PITFALLS.md` 125 条坑 / `PRACTICES.md` 工程实践手册（见文末） |
 
 ---
 
@@ -280,7 +284,7 @@ python3 scripts/netlist_pins.py board.tel --net PC4 PC5 PA7  # 反查：这几�
 
 ---
 
-## ✅ 调试正确姿势（铁律，含这次一整天换来的教训）
+## ✅ 调试正确姿势（14 条铁律，含这次一整天换来的教训）
 
 **一句话：debug = 观察，不是动手；数据要靠"代码自己上报"，调试器只做"一次现场快照"和"断点确认执行"。**
 
@@ -409,6 +413,65 @@ python3 scripts/netlist_pins.py board.tel --net PC4 PC5 PA7  # 反查：这几�
 ### 9. 引脚号一律查手册的引脚表，不凭记忆
 说"某个 strap 在 pin X"之前，翻到手**封装引脚分配表**（如 LAN8720A 的 Table 2-8）逐条对：同一颗芯片不同封装/不同文档版本会把相邻功能对调，差一个脚号就会让用户去焊一个完全不相干的电阻。**建议用户动烙铁之前，把"引脚号 + 手册表号"一起写出来**——这是唯一能自查的成本。
 
+### 10. 证据分级：先问「这个结论的证据是什么」
+
+同一个判断可能来自四个档次，能用高档就不用低档；**报结论时把证据一起报**（读到的值、命中的输出、手册表号），不要只给判断。
+
+| 档 | 来源 | 怎么取 | 用来判什么 |
+|---|---|---|---|
+| ① 目标芯片运行态（最权威） | 直接读寄存器/内存/CPUID，固件自报的探针帧 | `read` / `svd` / `serial` / `rtt` | "现在到底在跑什么、值是多少" |
+| ② 固件 ELF（跑的是哪份代码） | 符号、DWARF、反汇编 | `nm` / `addr2line` / `info` / `verify` | "这个地址是哪行源码""板子和 ELF 是不是同一份" |
+| ③ 数据手册 / 参考手册 / SVD | 基址+偏移、位定义、时序、电气参数 | 查手册对应章节/表；`svd` 解码 | "这个位该写什么""这个引脚是什么" |
+| ④ ARM 架构固定寄存器 | CFSR/HFSR/MMFAR/BFAR/SHCSR/CPUID/DHCSR | 裸地址读（见 ④ 调试观察） | "为什么进异常"（跨厂商一致） |
+
+- **不凭记忆报地址/位定义**：地址从寄存器基址 + 偏移自己算，或查 `stm32xxxx.h`/SVD/手册；同一个外设在 H7/F4/G4 上偏移可能不同（坑 #19、#65）。
+- **拿不到就说拿不到**：目标跑飞、ELF 对不上、手册没写 —— 明确说"这条查不到/不确定"，不要用"常见写法"补一个看起来像真的数。**编出来的地址比一句不知道危险得多。**
+- **工具读不到 ≠ 硬件没有**：无 MISO 的 SPI 屏读不回显存、非 Cortex-M 的核没有 SCB 故障寄存器、低功耗下调试器掉线 —— 这些是工具/架构限制，不能写成"硬件故障"。
+
+### 11. 只读优先；变更前把四件事说清楚
+
+调试的第一动作永远是**只读**（探测/读状态/读内存/读寄存器/看输出），确认现状后才允许动。**顺序固定：探测与版本 → 只读状态 → 再操作**（先 `doctor` / `probe list` / `verify`，确认目标与探针是不是你以为的那个，再连、再改）。
+
+- **变更类操作**（烧录、擦除、写内存/寄存器、复位、RTT 下行、改时钟/看门狗）执行前，先在回复里写清：**改哪个目标、用哪个探针、动哪个文件或地址范围、为什么必须动**。接了电机/执行器的板子，先 `--dry-run`。
+- **不拿"命令发出去了"当成功**：成功 = 读回值对、`VERIFY` 一致、退出码 0、有具体输出。只看到"send ok / 载入完成"就宣布成功，是本技能反复吃过的假象（坑 #9、#80）。
+- **遵守工程与工具的配置限制**（固件路径、文件大小、可写内存范围、擦除权限），不要为了"先把事做成"绕过去。
+- 改完立刻复核：写→读回、烧→verify、复位→确认在跑；把"成功了"变成一条**留在回复里**的可复查证据。
+
+### 12. 崩溃/挂死：先取证，后复位
+
+复位会冲掉唯一现场。固定顺序（每一步都留输出）：
+
+1. **先别复位、先别重烧**；`cleanup` 只清残留进程，不动目标。
+2. **halt 取核状态**：PC / SP / LR；SCB 故障寄存器一次取齐（CFSR `0xE000ED28`、HFSR `0xE000ED2C`、MMFAR `0xE000ED34`、BFAR `0xE000ED38`、SHCSR `0xE000ED24`、CPUID `0xE000ED00`），用 `svd` 解码位域。
+3. **取调用栈**：`info` 的 backtrace；栈被打坏时退到 `blackbox`（`.noinit` 上次现场，见 OBSERVE.md §5）或读异常帧（`init-fault` 模板）。
+4. **地址映射到源码**：`arm-none-eabi-addr2line -e build/xxx.elf -f -C <PC/LR>`；没有调试信息就明说"只能定位到函数"。
+5. **先分类再动手**：用法错误（CFSR 的 `UNDEFINSTR/INVSTATE/INVPC`）、总线错误（BFAR 非 0 → 地址）、存储错误（MMFAR 非 0 → MPU/非法访问）、未定义指令、看门狗复位（复位标志 + `g_boot_stage`）—— 分类决定下一步查什么。
+6. 取完证据、写进结论（含原始寄存器值）之后，才允许复位/改代码/重烧。
+
+### 13. 能力随版本和后端变：先查版本，再下"不支持"的结论
+
+- 同一个操作在三种探针上能力不同（`PROBES.md` 的能力矩阵）：J-Link 有 RTT/GDB server，ST-Link 走 `STM32_Programmer_CLI`/OpenOCD，DAPLink 走 OpenOCD；某个命令在 A 上能用不代表 B 上能用。
+- **工具版本决定支持范围**：J-Link 软件版本、OpenOCD 版本与分支、`arm-none-eabi-gdb` 版本、SVD 版本（系列/封装要对得上，坑 #4）、Cube 固件包版本。报"不支持/连不上/没这个功能"之前，先 `doctor` + 看版本，并在结论里写明版本。
+- 探针固件也影响连接与速率：升级/降级前先记录当前版本，出问题能用版本排除。
+
+### 14. 观测与结论的边界：别把"我读到的"当成"它发生的"
+
+- 一次读取是**快照**，不是时间序列；要判"有没有发生"，用计数、序号、时间戳（OBSERVE.md）。
+- 读有副作用的寄存器会改变现场（读 `DR` 消费数据、清标志、清 FIFO）；**先确认这次读会不会破坏证据**。
+- 同一条"0"要能自证：探针必须自带正例（铁律 8），否则"0 次"只说明没看见。
+
+### 🧭 调试思路速查（先分类，再动手）
+
+| 你看到的 | 第一步（只读） | 依据 |
+|---|---|---|
+| 板子完全没反应 / 串口不回 | `cleanup` → `verify`（板子 vs ELF）→ 串口/探针帧 → 再怀疑硬件 | 铁律 11、坑 #9/#80 |
+| 程序跑飞 / HardFault | halt 取 PC+CFSR → 栈 → `addr2line` → 分类，最后才复位 | 铁律 12 |
+| 数值不对 / 读数恒定 | 先验观测通道正例 → 换两个明显不同的输入 → 查读后清除/确认 | 铁律 8、坑 #82/#83 |
+| 通信不通 | 最小回环 → 探针帧 → 字节/帧/CRC/ORE 计数 → 寄存器签名 | 铁律 1–5、references/bus-loopback-bringup.md |
+| 只在某个动作/时序下错 | 单变量差分 + 时间线探针帧 + 黑匣子，不猜 | 边改边测试 §3 |
+| 卡在某个 HAL 循环 | halt 看 PC 落在哪个函数 → 查该外设的超时/错误处理 | 卡死急救 |
+| "这个功能不支持" | 先看探针/OpenOCD/GDB/SVD 版本与后端能力矩阵 | 铁律 13 |
+
 ---
 
 ## ① 环境自检 & 引导
@@ -425,6 +488,8 @@ make              # 编译
 make clean && make  # 干净重编(改Makefile/源文件后)
 ```
 产物 `build/*.elf/.hex`。**调试前确认 ELF 最新**（否则旧固件值全垃圾）。
+
+**内存/代码体积、栈与 map 怎么看、Flash 扇区与参数存储** → `EMBEDDED.md` §5；**上 RTOS 后的栈/优先级/时基** → `EMBEDDED.md` §3；**低功耗模式与唤醒** → `EMBEDDED.md` §4；**中断/NVIC 优先级** → `EMBEDDED.md` §2。
 
 ## ③ 烧录（按调试器自动选路，不用你操心）
 
@@ -499,6 +564,8 @@ make flash    # 若工程已配
 - **下行（回灌）也能用**：`rtt-send "x" --expect pong`（第一个参数就是要发的文本，支持 `\n`、`--hex 70,0A`）—— J-Link 走 pylink 直连 DLL，ST-Link/DAPLink 走 OpenOCD 的 `rtt server`（**它是双向的**：往 socket 写 = 写目标的下行缓冲）。固件侧仍然要轮询 `SEGGER_RTT_HasKey()/GetKey()`；`--repeat 20 --interval 100` 连发可测往返延迟（实测 J-Link + G431 是 3~10 ms）。
 RTT 控制块地址：`arm-none-eabi-nm <elf> | grep _SEGGER_RTT`（技能默认已自动解析）。
 **互斥说明**：同一台探针同一时刻只能被一个程序独占 —— J-Link 的 `JLinkRTTLogger` 与 `JLinkGDBServerCL` 互斥（技能抓包前会自动 `stop`）；OpenOCD 的 RTT 与 GDB 服务在同一个进程里，不互斥。别的探针怎么抓观测通道见 PROBES.md。
+
+**崩溃 / HardFault / 挂死：先按铁律 §12 取证（halt → SCB 故障寄存器 → 栈 → `addr2line` → 分类），取完证据再复位或重烧 —— 复位会冲掉唯一现场。**
 
 ### 🚑 卡死急救（第一反应就敲这个）
 ```bash
@@ -595,6 +662,7 @@ make flash             # 重烧
 | 文件 | 内容 | 什么时候读 |
 |---|---|---|
 | `OBSERVE.md` | **观测手段分层**：串口探针帧 / RTT 上行 / RTT 下行 / DWT 打点 / 故障现场转储 / 黑匣子，含通用集成法 | 要接观测通道、或不确定该用哪种时 |
+| `EMBEDDED.md` | **器件级知识手册**：寄存器与 CMSIS 纪律 / 中断与 NVIC / FreeRTOS 用法 / 低功耗 / 内存与代码体积 / UART·I2C·SPI·CAN / 看门狗与故障处理 / 上车核对清单 | 写驱动、上 RTOS、做低功耗、优化体积、评审代码或选型时 |
 | `PROBES.md` | **三种调试器**（J-Link / ST-Link / DAPLink）各自的：能力表、注意事项、能用的工具、最强用法、降级路径 | 换/买调试器、某个命令报"没探针"、想用某个高级功能时 |
 | `SETUP.md` | **工具链怎么装**：CubeCLT / STM32CubeProgrammer / OpenOCD / pyOCD / Cube 固件包 / 驱动 | 新机器、缺工具、探针认不出来时 |
 | `references/h743-hal-bringup.md` | **H743 裸机工程 bring-up**：`new` 内存参数、接 Cube HAL（Makefile/conf/按需模块）、时钟树单独一次改（480MHz 顺序与 PLL 取值）、无时钟⇒SWD 失联与 BOOT0 救砖、不用外设的时钟/时基验收、**假硬件 + RTT 断言自测** | 新工程 bring-up、要先把逻辑跑通、调试口连不上时 |
@@ -605,7 +673,7 @@ make flash             # 重烧
 | `references/h7-eth-lwip-bringup.md` | **H7 以太网 bring-up（RMII PHY → MAC/DMA → lwIP 裸机）**：MDIO 位翻转读 ID/BMSR 与采样偏移、**描述符/缓冲必须放 AXI SRAM（DTCM DMA 访问不到，症状是 SR 自清、RX 恒 0）**、MSP 引脚表按网表重写、`HAL_ETH_Start` 不可漏、**RMII/MII 模式位（`SYSCFG->PMCR.EPIS_SEL`，读 PMCR 注意偏移 0x04）**、广播/混杂过滤（ARP 是广播）、HAL v1.13 的 ReadData/Transmit 接口、静态 IP 与 APIPA 169.254/16、Windows 防火墙不拦入站 ICMP 的误判、**REF_CLK 边沿探针与 PHY 内部回环（BMCR bit14）组成的四步 RX 判据** | 第一次点网口、PHY link 亮但 ping 不通、lwIP 收不到帧时（也含 Windows 三种 ping 回显 / “网络不可达”= 本机无路由，需给网卡加副地址） |
 | `references/small-peripheral-recipes.md` | **小幅外设配方**：有源蜂鸣器（非阻塞单次短鸣）、4 线风扇（25kHz PWM + TACH EXTI + RPM 公式与实测单调性）、背光/EN 上电安全态、TIM 需要的 HAL 模块 | 接蜂鸣器/风扇/背光、或“先测一下这个小器件”时 |
 | `references/h7-flash-and-halt-triage.md` | **含 `Failed to initialize DAP` 分诊**（应用侧判活 → 多档速度 → BOOT0，而不是先怀疑固件） | **烧录路径与“卡死”三分诊断**：烧 bin 不烧 hex（全零字节丢失导致 verify 报个别字节不同）、烧完必须 `r`+`g`、CFSR/时基/`g_boot_stage` 三招区分 HardFault 与 HAL 超时、探针速率怎么定 | 烧完“没生效”、RTT 抓不到、看着像死机、SWD 连不上时 |
-| `PITFALLS.md` | **113 条实战踩坑**（含按主题索引） | **遇到怪现象先搜它**；开工前扫一遍标题 |
+| `PITFALLS.md` | **125 条实战踩坑**（含按主题索引） | **遇到怪现象先搜它**；开工前扫一遍标题 |
 | `PRACTICES.md` | **工程实践手册**：上电与初始化时序 / 从站与总线协议实现清单 / 控制·标定·夹持判定 / 状态灯与现场可观测性 / 台架测试分层 / 上位机与 SDK / 工程流程 / 硬件板级 / 多轴差异清单 | **新板 bring-up 前、写协议或标定模块前、收尾前**；想知道"怎么做对"（不是"怎么被坑"）时 |
 
 ### 🔟 十条最高频的坑（内联速查，全文见 PITFALLS.md）
@@ -634,7 +702,7 @@ make flash             # 重烧
 | OPENOCD | 自动 | openocd 路径(DAPLink 烧录 + ST-Link/DAPLink 的调试服务) |
 | STLINK_GDB_SERVER | 自动 | ST-LINK_gdbserver 路径(可选: SWO/semihosting) |
 | PYOCD | 自动 | pyocd 路径(可选: 列 DAPLink 探针) |
-| STM32_CUBE_REPO | ~/STM32Cube/Repository | Cube 固件包目录(`new` 脚手架找 CMSIS 头/启动文件/链接脚本)
+| STM32_CUBE_REPO | ~/STM32Cube/Repository | Cube 固件包目录(`new` 脚手架找 CMSIS 头/启动文件/链接脚本) |
 
 先跑 `probe list` 和 `setup` 看哪些缺、怎么装 —— 装法见 **SETUP.md**。
 
@@ -649,7 +717,8 @@ stm32-dev/
 ├── PROBES.md           (附录: 三种调试器 —— 能力/注意事项/可用工具/最强用法/降级路径)
 ├── SETUP.md            (附录: 工具链怎么装 + 驱动 + 环境变量)
 ├── OBSERVE.md          (附录: 观测手段分层 + 通用集成法)
-├── PITFALLS.md         (附录: 113 条实战坑 + 主题索引)
+├── EMBEDDED.md         (附录: 器件级知识 —— 寄存器/中断/RTOS/低功耗/内存与体积/通信协议/可靠性)
+├── PITFALLS.md         (附录: 125 条实战坑 + 主题索引)
 ├── PRACTICES.md        (附录: 工程实践手册 —— 上电时序/协议从站/控制与标定/状态灯/台架/上位机/流程/硬件板级)
 ├── CHANGELOG.md        (版本演进)
 └── scripts/

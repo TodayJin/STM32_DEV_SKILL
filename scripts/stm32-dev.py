@@ -1209,10 +1209,10 @@ def cmd_preflight(args):
     print("--- 结论 ---")
     if bad:
         print("  %d 项必须处理(上面 [!!])。改完再跑一次 preflight 确认清零。" % bad)
-        print("  技能全文: PITFALLS.md(89 条) / PRACTICES.md(正向手册) / OBSERVE.md(观测手段)")
+        print("  技能全文: PITFALLS.md(125 条) / PRACTICES.md(正向手册) / EMBEDDED.md(器件级知识) / OBSERVE.md(观测手段)")
         return 1
     print("  [OK] 机械项全过。请把上面 [ ] 的 9 条人工过一遍再动板子。")
-    print("  技能全文: PITFALLS.md(89 条) / PRACTICES.md(正向手册) / OBSERVE.md(观测手段)")
+    print("  技能全文: PITFALLS.md(125 条) / PRACTICES.md(正向手册) / EMBEDDED.md(器件级知识) / OBSERVE.md(观测手段)")
     return 0
 
 

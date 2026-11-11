@@ -1,15 +1,17 @@
 # 实战踩坑记录（stm32-dev 技能附录）
 
 > 主文件：`SKILL.md`；观测手段：`OBSERVE.md`；工程实践手册：`PRACTICES.md`。
-> **遇到怪现象先搜这里** —— 89 条都是真金白银换来的。
+> **遇到怪现象先搜这里** —— 125 条都是真金白银换来的。
 
-## ⚠️ 踩坑记录（96 条实战坑，务必先读）
+## ⚠️ 踩坑记录（125 条实战坑，务必先读）
 
 **按主题索引（对着现象找条号）**：
 
 | 主题 | 条号 |
 |---|---|
 | 环境 / 工具链 / 调试器 | 1–4, 7, 8, 13, 14, 29, 59, **80** |
+| SWD / 调试口自锁 | **102, 114, 115, 116, 117, 119** |
+| USB / VBUS 冲突 | **118** |
 | 「读错了」类假结论 | 5, 6, 9, 10, 19, 21, 22, 23, 33, 63, 64, 65, **82, 83** |
 | 观测手段（RTT / DWT / 探针帧 / 故障转储） | 16, 17, 25–31, 34–36, 77, **81** |
 | 上电、复位与安全顺序 | 22, 52, 55, 56, 57, 58, 66, 68, 73, **80, 86, 87, 88** |
@@ -19,6 +21,8 @@
 | 台架脚本与上位机 | 37, 38, 75, 76, 77, 79, **80, 81** |
 | 状态灯与现场可观测性 | 72, 73, 74 |
 | 多轴（多指 / 多关节） | 43, 53, 60, 62, 63, 71, 79, **86, 87** |
+| ESP32 / ROM 烧录 / UART 下载 | **120–124** |
+| FreeRTOS 任务与栈 | **125** |
 
 ### 1. 不用 openocd（驱动冲突，最大坑）
 openocd 用 libusb，J-Link 用 SEGGER 驱动，冲突报 `LIBUSB_ERROR_NOT_FOUND`。用 JLinkGDBServerCL+gdb 绕开。勿切 WinUSB（Keil/JLink 失效）。
@@ -884,3 +888,58 @@ test 的 Modbus 在 USART1(TTL)，没接 USB-TTL/J-Link VCOM 就没通路。**�
 - 案例：PDH-1 的 ADJ 通道按 `Vout = 41.75 − 17.86 × Vdac` 设计，Vdac 只需 0~2.048 V（内部基准 2.048 V、**GAIN=0**）；有人"按常见做法"改成 GAIN=1（×2，满量程 4.096 V），高码值把目标压成负数，低压段直接失控。
 - 规则：① 先由原理图算出 Vdac 需要的范围 → 再定 VREF/GAIN；② 上线前用两个码值实测（如 1/4 与 3/4 量程）与公式对比，误差 >5% 就停下查；③ 无法从原理图确定时，用"改一个配置位、看输出方向"做单变量实验。
 - 附注：同步 buck 空载时低占空比会跳脉冲，低压段（如 48 V 输入调到 <14 V）测不准是物理现象，**加压载再标定**，不要误判成 DAC 故障。
+
+### 114. J-Link 整写 GPIOx_CFGR = 0 会顺手关掉 PA13/PA14 的 SWD 复用 —— 调试口当场失联
+- 现象：J-Link 先能读 `g_magic`，执行一段"把 PA0/PA1 配成 GPIO 测 SWD 引脚"的脚本后，下一次 `connect` 永远是 `Failed to initialize DAP`；用户会误判成排线/探针坏了。
+- 根因：`GPIOA_CFGR` 的 bit0~3 只是 PA0/PA1，**PA13/PA14（SWDIO/SWCLK）的复用位也在同一个寄存器**。脚本写 `w4 0x40020000 0` 把整个寄存器清零 = 把调试脚也改成普通输入，SWD 立刻消失。
+- 规则：**测 GPIO 绝不要整写 CFGR**。要改某几个脚，先读回 CFGR，只改目标 bit 字段，再用 read-modify-write 写回；更稳的是用固件配置，不要在 J-Link 脚本里直接改外设。
+- 恢复：BOOT0 拉高上电 → J-Link 连接 → 整片擦除/烧安全固件 → BOOT0 恢复低。不要指望重新上电自愈，app 起来后仍会按错误配置跑。
+
+### 115. 诊断/测试固件把 PA13/PA14 配成 GPIO，也会锁死 SWD
+- 案例：示波器测试固件为了"用 PA1 输出时钟"，把 `GPIOA` 的 `GPIO_PINS_1 | GPIO_PINS_13` 一起初始化，PA13=SWDIO 被改成普通输出，J-Link 立即失联。
+- 规则：任何测试/诊断代码只操作目标引脚；**PA13/PA14 是调试口，默认必须保持复用**。需要多脚输出就分多次 `gpio_init`，每次只传目标 pin mask。
+- 判据：烧完测试固件 J-Link 掉线、但 LED/主循环还在跑 → 先查固件是否碰了 PA13/PA14，不要先查线。
+
+### 116. 示波器上的 10 Hz "SWCLK" 可能只是线级诊断在改输入上/下拉
+- 案例：`swd_target_probe()` 每次循环先把 PA0/PA1 配成输入下拉、延时、再上拉、延时，然后才进 SWD；示波器在 PAD1.2 看到 10 Hz 慢波，被误当成 SWD 时钟。
+- 规则：**测 SWD 波形前先去掉输入上/下拉诊断**，或单独烧一个"固定频率 GPIO 输出"固件；看到 10 Hz/几十 Hz 的"时钟"先怀疑测试循环/LED 触发，而不是目标或 SWD 引擎。
+- 判据：频率与测试循环周期一致（如 50 ms 循环 → 10 Hz）= 诊断/触发信号，不是 SWD。
+
+### 117. DAPLink 的 `fast_clock=1` 时，改 `DELAY_SLOW_CYCLES` / `clock_delay` 不会降 SWD 时钟
+- 现象：为了 H7 + 杜邦线降速，改 `DELAY_SLOW_CYCLES` 或 `DAP_Data.clock_delay`，示波器/ACK 完全没变化。
+- 根因：`SW_DP.c` 有 Fast/Slow 两套传输函数；`DAP_Setup()` 默认 `DAP_Data.fast_clock=1`，Fast 路径用 `PIN_DELAY_FAST()`，根本不看 `clock_delay`。
+- 规则：要降速先 `DAP_Data.fast_clock=0`，再设 `DAP_Data.clock_delay`（慢路径用它当循环次数）；同时 SWD 位敲全程关中断，否则 USB/系统节拍会插进半周期。
+- 注意：`clock_delay=1` 在 200 MHz 下仍可能是 MHz 级，H7 + 长线建议从 20~100 起试。
+
+### 118. USB 总线供电设备用 PB13 做 LED 时，必须显式关闭 VBUS sensing
+- 冲突：Artery 的 `usb_conf.h` 把 OTGHS 的 `OTG_PIN_VBUS` 定义在 PB13；硬件若把 PB13 接 LED2，两者不能同时用。
+- 规则：设备由 USB 总线供电、不需要 VBUS 检测时，在 `USE_OTG_DEVICE_MODE` 下显式 `#define USB_VBUS_IGNORE`，并在 `usb_gpio_config()` 里**不要**配置 PB13 为 VBUS；PB13 保留 LED 推挽输出。
+- 判据：USB 枚举异常、LED2 又接 PB13 → 先查 `vbusig`/VBUS 脚是否被配置，不要先怀疑晶振。
+
+### 119. STM32H7 的 DPIDR `0x6BA02477` 是正常值，不要误判成 AT32
+- 案例：J-Link 读到 `0x6BA02477`，被误判为 AT32F435，导致把 H7 目标当成非 STM32，排查方向跑偏。
+- 规则：H7（Cortex-M7）的 SW-DP ID 常见就是 `0x6BA02477`；判断芯片要看 **DPIDR + Flash 向量/UID/DBGMCU** 组合，不要只凭一个 DPIDR 猜型号。
+
+### 120. ESP32-C6 UART：RX 必须配 MUX，且要中断环形缓冲
+- AT32 USART1 接 ESP32-C6 UART0（PA9 TX/PA10 RX）时，PA10 配成普通 `GPIO_MODE_INPUT` 收不到任何数据；必须 `GPIO_MODE_MUX`。
+- 单次轮询会漏 boot log/命令响应；必须开 RX 中断 + 环形缓冲，再在任务里读环。
+
+### 121. ESP32-C6 进入下载模式：IO9=0、GPIO8=1
+- EN 低脉冲复位，IO9 保持低，GPIO8 上拉高，才能进 Joint Download Boot；日志应出现 `boot:0x15 (DOWNLOAD...)`、`waiting for download`。
+
+### 122. ESP32 ROM：FLASH_BEGIN 前必须先 SPI_ATTACH
+- 不发 `SPI_ATTACH(0x0D)` 直接发 `FLASH_BEGIN`，ROM 不响应；host 若只看“包已发出”会误以为成功，实际 offset0 全是 FF。
+- 判定方法：写 1KB 到安全 offset（如 0x10000），用 `READ_FLASH_SLOW(0x0E)` 读回比对。
+
+### 123. ESP32 ROM 连续写约 1.25MB 后会 begin 无响应——必须用 flasher stub
+- 64KB 分段、SPI_ATTACH、1KB 块都正常，但连续写到约 1280 个 1KB 块后，下一段 `FLASH_BEGIN` 无响应（status 0xEE）。
+- 正确路线：从 esptool `targets/stub_flasher/2/esp32c6.json` 取 text/data，经 `MEM_BEGIN/MEM_DATA/MEM_END` 灌入 ESP RAM，读 `OHAI` 后再走 SPI_ATTACH/FLASH_*；stub 不会触发 ROM 的长擦写复位。
+
+### 124. ESP stub 上传的报文与顺序
+- `MEM_BEGIN` 数据 16B：size, blocks, blocksize(0x1800), addr；`MEM_DATA` 数据 16B 头（len,seq,0,0）+ payload，checksum 只算 payload；`MEM_END` 8B：0, entry。
+- text/data 要按 JSON 的 `text_start`/`data_start` 分别上传；entry 用 JSON 的 `entry`；上传完先读 `OHAI`，再发 SPI_ATTACH/FLASH_*。
+- 不切 460800 也能用 stub 完成 1.97MB（4KB 块约 5 分钟）；切波特率失败的版本先退回 115200。
+
+### 125. FreeRTOS app task 栈 2KB：大缓冲必须放全局
+- 在 app task 里放 1~2KB 的 `uint8_t pkt[...]/d[...]` 会栈溢出，表现为任务不执行/stage 一直 0；改 `static`/全局。
+- 调度器启动前不能 `vTaskDelay`；测试代码要么放 app task，要么忙等。

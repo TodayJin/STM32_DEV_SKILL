@@ -1,5 +1,40 @@
 # Changelog — stm32-dev 技能
 
+## 3.34.0 (2026-11-12) — 融合器件级嵌入式知识（EMBEDDED.md）+ 调试思路（证据优先）
+
+- 新增 `EMBEDDED.md`：器件级知识手册，8 节 —— 寄存器与 CMSIS 纪律（volatile/屏障/cache/DTCM/flashword）、
+  中断与 NVIC（优先级模型、FreeRTOS `configMAX_SYSCALL_INTERRUPT_PRIORITY`、ISR 写法）、FreeRTOS 用法清单
+  （栈单位是字、水位、同步原语选择、heap/静态创建、HAL 时基冲突）、低功耗（Sleep/Stop/Standby、唤醒后重配时钟、
+  GPIO 漏电、电流/电池寿命估算）、内存与代码体积（段布局、栈涂色、`-Os`/gc-sections/map、Flash 扇区与参数存储）、
+  通信协议（UART/I2C/SPI/CAN 的配置要点与错误恢复）、可靠性（IWDG/WWDG、复位原因、HardFault 现场、断言/自检）、
+  上车核对清单。内容源自公开 MIT 许可的嵌入式技能参考 + 一套 MCP 调试工具的调试方法，并按 STM32 手册与本技能
+  实战结论校正（明确不照抄 LSI 计时、整写 GPIO 寄存器等错误做法）。
+- `SKILL.md` 调试铁律 9 条 → 14 条：新增 §10 证据分级（四档来源、不臆造地址、工具读不到≠硬件没有）、
+  §11 只读优先 + 变更前四要素 + 不拿命令文本当成功、§12 崩溃先取证后复位的固定顺序、§13 版本/后端能力差异、
+  §14 观测与结论边界；并新增「调试思路速查」现象→第一步对照表。
+- 目录/附录表/结构树加入 `EMBEDDED.md` 与调试思路入口；`② 编译` 指向内存与体积章节。
+- 计数对齐：PITFALLS 实际 **125** 条（此前 SKILL 写 124、README/脚本写 89、索引表写 119），
+  补上 #120–#125 的索引行（ESP32 烧录 / FreeRTOS 栈）。
+
+## 3.33.0 (2026-11-08) — ESP32-C6 UART/ROM/stub 下载经验
+
+- #120 USART RX 必须 MUX + 中断环。
+- #121 ESP32-C6 下载模式 IO9=0/GPIO8=1。
+- #122 FLASH_BEGIN 前必须 SPI_ATTACH。
+- #123 ROM 连续写约 1.25MB 后失效，必须 stub。
+- #124 stub MEM_BEGIN/DATA/END 与 OHAI 顺序。
+- #125 app task 2KB 栈，大缓冲放全局。
+
+## 3.32.0 (2026-11-07) — SWD 调试口自锁 / DAP 时钟 / USB VBUS 冲突经验
+
+- **#114**：J-Link 脚本整写 `GPIOA_CFGR=0` 会同时清掉 PA13/PA14 的 SWD 复用位，调试口当场失联；必须 read-modify-write，恢复走 BOOT0。
+- **#115**：诊断/测试固件把 PA13/PA14 配成普通 GPIO 也会锁 SWD；测试代码只能操作目标脚。
+- **#116**：示波器上的 10 Hz “SWCLK” 可能来自线级诊断的输入上/下拉，不是 SWD 时钟；测波形前去掉诊断。
+- **#117**：DAPLink `fast_clock=1` 时 `DELAY_SLOW_CYCLES`/clock_delay 不生效，必须 `fast_clock=0` + 关中断。
+- **#118**：USB 总线供电设备 PB13 做 LED 时，显式 `USB_VBUS_IGNORE`，不要再配 VBUS。
+- **#119**：STM32H7 的 DPIDR `0x6BA02477` 是正常值，不要误判成 AT32。
+
+
 ## 3.31.0 (2026-11-02) —— new 支持 AT32F402/405（Artery 固件库）
 
 - `new --device AT32F405CCT7` 走 Artery 分支：自动查找 AT32F402_405 固件库（`--at32-lib` / 环境变量 `AT32_FW_PATH` / 常见路径），把 CMSIS 头、设备头（`at32f402_405.h/def.h/conf.h`）、启动文件、system 源、`drivers/inc`、`drivers/src` 复制进工程的 `external/`。
