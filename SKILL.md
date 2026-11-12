@@ -16,7 +16,7 @@ description: |
   （那属于 stm32-development-workflow）。
 metadata:
   author: EricSun
-  version: 3.34.0
+  version: 3.35.0
   date: "2026-11-12"
 ---
 
@@ -564,6 +564,8 @@ make flash    # 若工程已配
 - **下行（回灌）也能用**：`rtt-send "x" --expect pong`（第一个参数就是要发的文本，支持 `\n`、`--hex 70,0A`）—— J-Link 走 pylink 直连 DLL，ST-Link/DAPLink 走 OpenOCD 的 `rtt server`（**它是双向的**：往 socket 写 = 写目标的下行缓冲）。固件侧仍然要轮询 `SEGGER_RTT_HasKey()/GetKey()`；`--repeat 20 --interval 100` 连发可测往返延迟（实测 J-Link + G431 是 3~10 ms）。
 RTT 控制块地址：`arm-none-eabi-nm <elf> | grep _SEGGER_RTT`（技能默认已自动解析）。
 **互斥说明**：同一台探针同一时刻只能被一个程序独占 —— J-Link 的 `JLinkRTTLogger` 与 `JLinkGDBServerCL` 互斥（技能抓包前会自动 `stop`）；OpenOCD 的 RTT 与 GDB 服务在同一个进程里，不互斥。别的探针怎么抓观测通道见 PROBES.md。
+
+**`read` 是一次 halt 采样，不是旁路观测**：它走 GDB attach —— 读的瞬间目标会被暂停（读完自动恢复）。**实时链路（无线桥、控制环、通信会话）进行中不要中途 `read`**：暂停会让对端/桥失步，之后只能靠差分推断。会话中要观测就用非侵入通道（`serial` 探针帧 / `rtt` / `blackbox`），`read` 只放在会话前/后。同理：release/strip 构建没有符号，`read 符号名` 会读不到 —— 换带 `-g` 的 ELF，或先用 `nm` 确认，或按地址读。
 
 **崩溃 / HardFault / 挂死：先按铁律 §12 取证（halt → SCB 故障寄存器 → 栈 → `addr2line` → 分类），取完证据再复位或重烧 —— 复位会冲掉唯一现场。**
 

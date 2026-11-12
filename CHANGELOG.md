@@ -1,5 +1,16 @@
 # Changelog — stm32-dev 技能
 
+## 3.35.0 (2026-11-12) — 实测反馈（DayLink 项目）：read 报错可读性 + halt 语义写清 + flash --timing + 双 MCU/常驻服务经验
+
+- **`read` 不再"读不到也算成功"**：一个值都没读到时识别 `No symbol`（release/strip 构建）并给出三条路
+  （换带 `-g` 的 ELF / 先用 `nm` 核对 / 按地址读），返回码 1；`read --help` 与 SKILL §④ 明确
+  **read 会 halt 目标**（GDB attach 语义），实时链路会话中途改用 `serial`/`rtt`/`blackbox`。
+- **`flash --timing`**：打印烧录/校验/总耗时（J-Link 能分出 verify；ST-Link/DAPLink 的 program+verify
+  在同一次调用里，只报总时间）。
+- `PRACTICES.md` §11 已知缺口补"非 halt 读未实现"；`EMBEDDED.md` §6.7 补双 MCU（主控+ESP 桥）的
+  IDF_TOOLS_PATH / stubstream / merge_bin 经验；`PROBES.md` §7 补 Windows Job 对象会连坐杀常驻子进程
+  （需 WMI 启动）与"用完 stop"。
+
 ## 3.34.0 (2026-11-12) — 融合器件级嵌入式知识（EMBEDDED.md）+ 调试思路（证据优先）
 
 - 新增 `EMBEDDED.md`：器件级知识手册，8 节 —— 寄存器与 CMSIS 纪律（volatile/屏障/cache/DTCM/flashword）、

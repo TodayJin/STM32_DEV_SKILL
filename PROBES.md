@@ -126,3 +126,8 @@ OpenOCD（技能用它当 GDB 服务与 RTT 通道）。
 | `not a genuine ST device` | 克隆 ST-Link | 换正品，或用 DAPLink/J-Link 走 OpenOCD |
 | 命令卡住不动 | 残留 GDB server / RTT logger 占着探针 | 先 `cleanup`，再谈别的 |
 | 读回的变量值明显是旧的 | 板子上跑的是旧固件（坑#9） | `verify` 比一下，别急着查代码 |
+
+## 7. 常驻调试服务与 Windows 进程树
+
+- 技能 `start` 会把 GDB server 作为 detached 子进程启动；但 Windows 上**父进程在 Job 对象里时，Job 关闭会连坐杀掉子进程**（`CREATE_BREAKAWAY_FROM_JOB` 常被拒）。需要"关掉终端/父进程后服务还活着"时，用 WMI `Win32_Process.Create`（或计划任务）启动，而不是普通 `subprocess.Popen`；验证方法：父进程退出后端口还在听、后续 `read` 仍能复用。
+- 反过来也要知道：常驻服务占着探针时，别的工具（IDE、RTT、另一条命令）会连不上 —— 用完 `stop`，卡住先 `cleanup`。

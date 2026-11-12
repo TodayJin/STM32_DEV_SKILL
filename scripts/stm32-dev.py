@@ -1263,6 +1263,11 @@ def _write_expr(var, size=4):
 
 
 def cmd_read(args):
+    """读变量/寄存器(一次 halt 采样, 读完恢复运行)。
+
+    注意: 走 GDB attach —— 读的瞬间目标会被 halt。实时链路会话(无线桥/控制环)
+    中途不要 read, 用 serial/rtt/blackbox 这类非侵入观测; read 放在会话前/后。
+    """
     elf = args.elf or infer_elf()
     if not elf:
         print("ERROR: 未找到 ELF。请用 --elf 指定, 或先 make。")
@@ -1271,8 +1276,21 @@ def cmd_read(args):
     cmds = ["print %s" % _read_expr(t, size) for t in args.targets]
     out = with_server(args.device, elf, cmds, resume=not args.keep_halted)
     print(out)
-    jset(targets=list(args.targets),
-         values=re.findall(r"\$\d+ = (.+)", out))
+    values = re.findall(r"\$\d+ = (.+)", out)
+    jset(targets=list(args.targets), values=values)
+    if not values:
+        low = (out or "").lower()
+        print("")
+        if ("no symbol" in low) or ("has no member" in low) or ("no such file" in low):
+            print("[!] 一个值都没读到: ELF 里没有这些符号(常见于 release / strip 构建,")
+            print("    或符号被 -ffunction-sections + --gc-sections 删掉)。按失败处理。")
+            print("    -> 换带调试符号的 ELF: 不要 strip, 编译带 -g, 不要在 release 宏里关掉调试信息")
+            print("    -> 先确认符号存在: arm-none-eabi-nm <elf> | grep <符号>")
+            print("    -> 或按地址读: read 0x2000xxxx --size 4 (地址用 nm/readelf 现查, 坑#19)")
+        else:
+            print("[!] 一个值都没读到(gdb 输出见上), 按失败处理。")
+        return 1
+    return 0
 
 
 def cmd_write(args):
@@ -1714,13 +1732,29 @@ def _reset_openocd(args, probe):
     return 0
 
 
+def _flash_timing(args, t0, flash_s=None, verify_s=None):
+    """--timing: 打印烧录/校验/总耗时。flash_s 为 None 时说明该后端无法分阶段。"""
+    if not getattr(args, "timing", False):
+        return
+    total = time.time() - t0
+    if flash_s is None:
+        print("TIMING: 总耗时 %.2fs (该后端的 program/verify 在同一次调用里, 无法再分阶段)" % total)
+    else:
+        print("TIMING: 烧录 %.2fs + 校验 %.2fs = 总 %.2fs" % (flash_s, verify_s or 0.0, total))
+
+
 def cmd_flash(args):
     """烧录 hex/elf 到板子。按探针选路: J-Link 走 JLink.exe, ST-Link 走官方 CLI。"""
     kind = probe_for_work()
+    t0 = time.time()
     if kind == "stlink":
-        return _flash_stlink(args)
+        rc = _flash_stlink(args)
+        _flash_timing(args, t0)
+        return rc
     if kind == "daplink":
-        return _flash_openocd(args, "daplink")
+        rc = _flash_openocd(args, "daplink")
+        _flash_timing(args, t0)
+        return rc
     elf = args.elf or infer_elf()
     dev = resolve_device(args, elf)
     jlink = find_jlink_cmd()
@@ -1745,12 +1779,15 @@ def cmd_flash(args):
         f.write("loadfile %s\nr\nSleep 1200\ng\nSleep 1200\nexit\n" % hexfile.replace("\\", "/"))
     gui_before = _jlink_gui_pids()   # JLink.exe 退出会留下 JLinkGUIServer, 收尾要清
     rc = 1          # 默认按失败算, 只有确认成功才置 0
+    flash_s = None  # --timing: 烧录段(erase+program+reset)耗时
+    verify_s = None  # --timing: 校验段耗时
     try:
         r = subprocess.run(
             [jlink, "-device", dev, "-if", "SWD", "-speed", "4000",
              "-autoconnect", "1", "-CommanderScript", script],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
         )
+        flash_s = time.time() - t0
         out = (r.stdout or "") + (r.stderr or "")
         print(out[-1500:])
         # ★ 不能拿 "O.K." 当成功判据: J-Link 只要连上**探针**就会打印
@@ -1776,7 +1813,9 @@ def cmd_flash(args):
                 print("  -> 要么给出 --elf, 要么显式加 --no-verify 表示不校验。")
                 rc = 1
             else:
+                tv0 = time.time()
                 ok, msg = _do_verify(elf, dev)
+                verify_s = time.time() - tv0
                 print("VERIFY: " + (msg if msg else "跳过"))
                 if ok is True:
                     pass
@@ -1800,6 +1839,7 @@ def cmd_flash(args):
                 subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, timeout=15)
             except Exception:
                 pass
+    _flash_timing(args, t0, flash_s, verify_s)
     return rc
 
 
@@ -6152,7 +6192,10 @@ def build_parser():
     s.add_argument("--size", type=int, default=4, choices=[1, 2, 4, 8], help="读写裸地址时的宽度(字节, 1/2/4/8); 读符号时忽略。例: DWT CYCCNT 是 4")
     s.add_argument("--keep-halted", action="store_true", help="读完后不恢复运行(默认会恢复)")
     s.epilog = ("targets 可以是符号名(g_bb / uwTick), 也可以是裸地址(如 0xE000ED00 CPUID、"
-                "0xE0001004 DWT 的 CYCCNT); 没有 SVD 的外设与 Cortex-M 内核寄存器就用裸地址。")
+                "0xE0001004 DWT 的 CYCCNT); 没有 SVD 的外设与 Cortex-M 内核寄存器就用裸地址。\n"
+                "注意: read 走 GDB attach —— 读的瞬间目标会被 halt(读完自动恢复)。"
+                "实时链路(无线桥/控制环/通信会话)进行中不要中途 read, 会话中观测用 serial/rtt/blackbox。\n"
+                "release/strip 构建没有符号: 换带调试符号的 ELF, 或先用 nm 确认, 或按地址读。")
     s.set_defaults(func=cmd_read)
 
     s = sub.add_parser("write"); add_common(s); s.add_argument("targets", nargs="+")
@@ -6230,6 +6273,8 @@ def build_parser():
                    help="只打印将要执行的烧录命令, 不碰板子(第一次烧接电机的板子时先看这个)")
     s.add_argument("--ur", action="store_true", help="ST-Link 专用: 用 mode=UR(under reset) 连接, 板子跑飞/被保护时用")
     s.add_argument("--no-verify", action="store_true", help="刷完不校验板子 Flash 与 ELF 是否一致")
+    s.add_argument("--timing", action="store_true",
+                   help="打印烧录/校验/总耗时(J-Link 能分出 verify; ST-Link/DAPLink 只报总时间)")
     s.set_defaults(func=cmd_flash)
 
     s = sub.add_parser("rtt"); add_common(s)

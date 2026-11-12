@@ -91,6 +91,10 @@ rtt-send blackbox init-rtt init-fault cleanup  selftest build-verify
 
 ## 版本
 
+**3.35.0**（2026-11-12）—— 实测反馈（DayLink 项目）：`read` 读不到符号时给可操作提示并以非零退出；
+文档写清 **read 会 halt**（实时链路中途改用 RTT/串口探针帧）；`flash --timing` 打印烧录/校验耗时；
+PRACTICES 补"非 halt 读未实现"，EMBEDDED 补双 MCU（主控+ESP 桥）流程，PROBES 补 Windows 常驻服务进程树。
+
 **3.34.0**（2026-11-12）—— 融合「器件级知识」与「调试思路」：
 新增 `EMBEDDED.md`（寄存器与 CMSIS 纪律 / 中断与 NVIC / FreeRTOS / 低功耗 / 内存与代码体积 /
 UART·I2C·SPI·CAN / 看门狗与故障处理 / 上车核对清单）；`SKILL.md` 调试铁律扩到 14 条
