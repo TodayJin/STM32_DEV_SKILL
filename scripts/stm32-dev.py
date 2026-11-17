@@ -4705,9 +4705,28 @@ def _dev_key(device):
 
 
 def _cube_roots():
-    return [os.environ.get("STM32_CUBE_REPO", ""),
-            os.path.join(os.path.expanduser("~"), "STM32Cube", "Repository"),
-            "C:/ST/STM32Cube/Repository"]
+    """Cube 固件包可能出现的目录。注意：某些机器上 HOME 被改成别的盘（本机实测
+    HOME=D:\\CadenceSPB_Data），而 CubeMX 实际装在 %USERPROFILE%\\STM32Cube\\Repository，
+    所以 USERPROFILE 必须一起查，否则 new 会误报"没找到固件包"。"""
+    roots = [os.environ.get("STM32_CUBE_REPO", ""),
+             os.path.join(os.path.expanduser("~"), "STM32Cube", "Repository"),
+             "C:/ST/STM32Cube/Repository"]
+    up = os.environ.get("USERPROFILE") or ""
+    if not up:
+        up = os.environ.get("HOMEDRIVE", "") + os.environ.get("HOMEPATH", "")
+    if up:
+        roots.append(os.path.join(up, "STM32Cube", "Repository"))
+    # 本机实测：HOME/USERPROFILE 都被改到 D:\CadenceSPB_Data，而 CubeMX 装在
+    # C:\Users\<user>\STM32Cube\Repository —— 再按通配扫一遍常见用户目录。
+    if os.name == "nt":
+        for pat in ("C:/Users/*/STM32Cube/Repository", "D:/Users/*/STM32Cube/Repository",
+                    "C:/ST/STM32Cube/Repository"):
+            roots.extend(glob.glob(pat))
+    out = []
+    for r in roots:
+        if r and r not in out:
+            out.append(r)
+    return out
 
 
 def find_cube_pack(device, verbose=False):
@@ -4733,6 +4752,24 @@ def find_cube_pack(device, verbose=False):
     if verbose and best_path:
         print("    [cube] %s" % best_path)
     return best_path or None
+
+
+def _h72x_defaults(device):
+    """STM32H72x/H73x 在 Cube 包里没有官方 gcc linker 脚本 -> 给保守默认值。
+
+    只用 DTCM（0x20000000 起，H72x/73x 为 128 KB），不碰 AXI SRAM；够裸机工程用，
+    DMA 缓冲以后要自己挪到 0x24000000。Flash 由订货号第 11 位（E/G/I）决定。
+    """
+    dev = (device or "").upper()
+    if not re.match(r"STM32H7[23]\d", dev):
+        return None
+    flash_map = {"E": "512K", "G": "1024K", "I": "2048K"}
+    flash = ""
+    if len(dev) >= 11:
+        flash = flash_map.get(dev[10], "")
+    if not flash:
+        return None
+    return flash, "128K", "H72x/H73x DTCM 默认值（Cube 包无官方 linker 脚本，仅供参考）"
 
 
 def _cube_layout(pack):
@@ -5423,6 +5460,7 @@ def cmd_new(args):
     if not pack:
         key5 = _dev_key(device)[5:]
         print("ERROR: 没找到本地 STM32Cube 固件包(CMSIS 头文件 + ST 官方启动文件都在里面)。")
+        print("  已查目录: %s" % ", ".join(r for r in _cube_roots() if r))
         print("  装法: STM32CubeMX -> Help -> Manage embedded software packages -> 勾选 STM32Cube MCU Package for %s" % key5)
         print("        或手动下载 STM32Cube_FW_%s 解压到 %s" % (key5, os.path.join(os.path.expanduser("~"), "STM32Cube", "Repository")))
         print("  也可以设环境变量 STM32_CUBE_REPO 指向包所在的上级目录。")
@@ -5458,7 +5496,14 @@ def cmd_new(args):
         ram = args.ram
         mem_src = "--ram 指定"
     if not flash or not ram:
+        auto = _h72x_defaults(device)
+        if auto:
+            flash, ram, mem_src = auto
+            print("  [默认] %s 没有官方 linker 脚本，按 %s / %s 生成（请对照手册确认）" % (device, flash, ram))
+    if not flash or not ram:
         print("ERROR: 内存参数没定下来(Flash=%s RAM=%s)。" % (flash or "?", ram or "?"))
+        print("  例子: STM32H723VGT6 -> --flash 1024K --ram 128K（DTCM，0x20000000 起）")
+        print("        STM32H743VIT6 -> Cube 包自带官方 linker 脚本，通常不用给这两个参数")
         print("  -> 查数据手册后显式给: --flash 128K --ram 32K")
         return 1
     skill = os.path.abspath(__file__)

@@ -1,5 +1,16 @@
 # Changelog — stm32-dev 技能
 
+## 3.36.0 (2026-11-17) — `new` 找不到 Cube 包的两处误报 + H723 内存默认值
+
+- **`_cube_roots()` 补 `%USERPROFILE%` 与 `C:/Users/*/STM32Cube/Repository` 通配**：本机实测
+  `HOME` 和 `USERPROFILE` 都被改到 `D:\CadenceSPB_Data`，而 CubeMX 实际装在
+  `C:\Users\EDY\STM32Cube\Repository`，旧实现只查 `~/STM32Cube/Repository`，`new` 直接报
+  "没找到本地 STM32Cube 固件包"（环境没问题，是查找路径漏了）。错误信息现在打印"已查目录"。
+- **H72x/H73x 自动内存默认值**：Cube 包没有这两系列的官方 gcc linker 脚本，旧实现要求手动
+  `--flash/--ram`。现在按订货号第 11 位（E=512K / G=1024K / I=2048K）取 Flash、RAM 默认
+  **128K（DTCM，0x20000000 起）**，并在提示里注明"仅供参考，请对照手册"；错误提示也补了
+  H723VGT6 / H743VIT6 两个例子。
+
 ## 3.35.0 (2026-11-12) — 实测反馈（DayLink 项目）：read 报错可读性 + halt 语义写清 + flash --timing + 双 MCU/常驻服务经验
 
 - **`read` 不再"读不到也算成功"**：一个值都没读到时识别 `No symbol`（release/strip 构建）并给出三条路
