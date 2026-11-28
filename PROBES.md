@@ -1,6 +1,7 @@
-# PROBES.md — 三种调试器：能力、坑、最强的用法
+# PROBES.md — 调试器：DayLink 与三种通用后端
 
-> 技能插上哪个用哪个（`probe detect` 自动认），也能用 `probe use` 写进工程固定下来。
+> 首次开工确认用户使用的探针（已有记录则沿用），`probe detect` 辅助识别。
+> `probe use` 保存三种现有后端；DayLink 先同步读取仓库专属技能，见 [references/daylink.md](references/daylink.md)。
 > 本文回答三件事：**能做什么、哪里会翻车、怎么把它的本事用满**。
 
 ## 0. 一句话选型
@@ -8,18 +9,22 @@
 | 你的情况 | 选谁 |
 |---|---|
 | 调 STM32、手头就有或板子自带 | **ST-Link V3**（ST 官方工具链的亲儿子：烧录/校验/救援/选项字节最省事） |
-| 要 **AI 自己高频读实时日志**（RTT 双向、MB/s 级） | **J-Link**（这是它唯一决定性的优势） |
+| 使用 **DayLink**（USB/WiFi、原生 RTT、故障取证/自动断言等） | 先同步其仓库专属技能，按实际 CLI/固件版本选择能力，不能套用普通 DAPLink 的限制 |
+| 要 J-Link 原生 RTT/SEGGER 工具链 | **J-Link**；实际速率按目标与负载验证，RTT 也可由其他探针实现 |
 | 几十块钱、开源、不限于 ST 芯片 | **DAPLink / CMSIS-DAP**（够烧够调，高级功能少） |
 | 两个都想要 | 双持：ST-Link 管烧录/救援/选项字节，J-Link 管 RTT 实时观测；驱动能共存，但同一台探针同一时刻只能被一个程序占 |
 
 ## 1. 能力总览
+
+下表描述 `stm32-dev.py` 的三个现有通用后端。DayLink 优先直接调用其 CLI，
+能力与命令不受此表枚举限制，详见 [DayLink 接入](references/daylink.md)。
 
 | 能力 | J-Link | ST-Link V3 | DAPLink |
 |---|---|---|---|
 | 烧录通道 | JLink.exe（靠文本 O.K. 判定） | STM32_Programmer_CLI -w（**官方返回码**） | openocd program |
 | 烧完逐字节校验 | 脚本读回 + 本地比对 | -v 自校 或 -u 读回 + 本地比对 | openocd program ... verify |
 | 断点/单步/读变量 | GDB + JLinkGDBServerCL | GDB + OpenOCD | GDB + OpenOCD |
-| RTT 上行 | **原生，MB/s 级** | OpenOCD `rtt server`（轮询读 RAM，慢 1~2 个数量级，但能用） | 同 ST-Link |
+| RTT 上行 | J-Link 原生工具 | OpenOCD `rtt server`（按配置轮询读 RAM，吞吐需实测） | 通用路径同 ST-Link；具体产品可能另有原生客户端 |
 | RTT 下行（回灌） | 有（`JLinkRTTClient` 默认 19021，或 `rtt-send` 走 pylink） | 有（OpenOCD `rtt server` **是双向的**：往 socket 写 = 写目标下行缓冲；固件照旧轮询 HasKey/GetKey） | 同 ST-Link |
 | SWO / ITM | 完整 | 有（V3SET 引出了 SWO；OpenOCD 要手配 swo/tpiu） | v2 才有 SWO 端点，小板多没引出 |
 | 虚拟串口（VCP） | 无 | **有**（一根 USB 同时给 SWD + 串口） | 部分有 |
@@ -36,7 +41,7 @@
 JLinkRTTClient（RTT 回灌）、JLinkRemoteServer、J-Flash。
 
 **最强用法**
-- RTT：`stm32-dev.py rtt --elf build/xxx.elf --check-seq` —— MB/s 级、能判丢帧，是"AI 自己看实时日志"的唯一正解。
+- RTT：`stm32-dev.py rtt --elf build/xxx.elf --check-seq`，能判丢帧；性能按当前目标/缓冲和主机配置验证。
 - 多板同时插：所有命令加 `--serial <S/N>` 锁死某一台，避免"串板"。
 
 **注意事项（都是踩出来的）**
@@ -89,6 +94,10 @@ OpenOCD（技能用它当 GDB 服务与 RTT 通道）。
 
 ## 4. DAPLink / CMSIS-DAP
 
+若用户说的是 **DayLink**，先按 [references/daylink.md](references/daylink.md) 更新并读取专属技能，
+优先使用其原生 RTT/双向通信、`snapshot`、`wait/check` 等适用能力。只有需要普通 CMSIS-DAP
+兼容路径时才按本节使用；`stm32-dev.py` 尚无 `--probe daylink` 后端，不要编造参数。
+
 **能用的工具**：OpenOCD（技能默认用它）、pyOCD（可选：`pyocd list --probes` 列探针、`pyocd flash`）、各类 IDE。
 
 **最强用法**
@@ -105,6 +114,8 @@ OpenOCD（技能用它当 GDB 服务与 RTT 通道）。
 **没有它时**：不影响技能（自动走别的探针）。
 
 ## 5. 换探针时：每条命令走哪条路
+
+DayLink 的专属路由由最新仓库技能和 CLI 处理，不包含在以下三后端表中。
 
 | 命令 | J-Link | ST-Link | DAPLink |
 |---|---|---|---|

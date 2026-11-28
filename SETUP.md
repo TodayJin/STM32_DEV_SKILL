@@ -3,6 +3,11 @@
 > 目标：`probe list` 全绿、`setup` 无缺口、`doctor` 通过。
 > 技能只在**真的缺工具**时才需要这份文档 —— 它能自动发现 CubeCLT、OpenOCD、Cube 固件包。
 
+新项目第一次使用先按 [references/project-start.md](references/project-start.md) 检查/更新本技能，
+再确认探针。STM32 基础外设用 CubeMX 配置/生成并对照 ST 标准代码，见
+[references/cubemx-peripherals.md](references/cubemx-peripherals.md)。DayLink 先同步读取其仓库专属技能，
+再核对主机软件/固件版本，见 [references/daylink.md](references/daylink.md)。
+
 ## 0. 最快路径（Windows，一次装齐）
 
 ```powershell
@@ -20,10 +25,12 @@ Linux：`apt install openocd gcc-arm-none-eabi make` + ST 官网下 STM32CubeCLT
 
 | 调试器 | 必需 | 可选（能解锁额外能力） |
 |---|---|---|
+| DayLink | 匹配版本 DayLink CLI/随包工具；仓库最新 `skills/daylink-debugger/SKILL.md` | 按 USB/WiFi、目标与任务配置 RTT、UART、GDB、snapshot、wait/check |
 | J-Link | SEGGER J-Link 软件包（含 JLink.exe / JLinkGDBServerCL / JLinkRTTLogger） | pylink-square（`rtt-send` 用） |
 | ST-Link | STM32CubeProgrammer CLI（含在 CubeCLT 里）+ OpenOCD | ST-LINK_gdbserver（SWO / semihosting）、ST-Link 官方驱动 |
 | DAPLink | OpenOCD + WinUSB 驱动 | pyOCD（列探针 / 备用烧录） |
-| 任意 | arm-none-eabi 工具链（gcc/objcopy/readelf/gdb）、make 或 cmake+ninja | Cube 固件包（`new` 生成工程要用） |
+| STM32 新项目/基础外设配置 | STM32CubeMX + 匹配系列 Cube MCU 包、工程所需工具链 | Make/CMake 骨架、其他构建工具按工程选择 |
+| 任意 GNU 项目 | arm-none-eabi 工具链（gcc/objcopy/readelf/gdb）、make 或 cmake+ninja | 现有工程按需补工具 |
 
 ## 2. 每一件的装法与验证
 

@@ -1,5 +1,19 @@
 # Changelog — stm32-dev 技能
 
+## 3.37.0 (2026-11-28) — CubeMX 基线、首次技能更新、开发诊断与 DayLink 接入
+
+- STM32 时钟、TIM、UART/USART、SPI、I2C、DMA/NVIC 等基础配置先用 CubeMX 建立/校验 `.ioc` 并实际生成，
+  对照匹配系列/版本 ST HAL/LL 标准代码；`new` 明确为可选构建骨架，保留现有工程和再生成用户区。
+- 新项目第一次调用技能时检查官方仓库默认分支，干净且可快进才自动更新，更新后重新读技能。
+  新增标准库辅助脚本 `scripts/sync_skill.py`；本地改动/分叉、非 Git 安装、网络/认证失败明确报告，
+  不强制覆盖，不把更新混进现场取证或每次调试命令。
+- 从第一版代码输出启动阶段、初始化结果、运行状态与错误位置/错误码，早期通道未就绪时留 RAM 证据；
+  有界非阻塞输出，开发开启，发布可关闭详细日志且保留业务错误处理。修正 RTT 缓冲满时行为的过度保证。
+- 新项目确认探针型号与 DayLink USB/WiFi 方式；DayLink 同步读取 `TodayJin/DAY-LINK` 的最新专属技能，
+  按实际版本使用原生 RTT、双向交互、snapshot、wait/check 等；区分 DayLink 与通用 DAPLink，
+  不伪造未实现的 `--probe daylink`，不把 J-Link 当作 RTT 唯一选择。
+- 新增四份按需参考并接入 SKILL/README/SETUP/PROBES/OBSERVE；本次同步版本元数据至 3.37.0。
+
 ## 3.36.0 (2026-11-17) — `new` 找不到 Cube 包的两处误报 + H723 内存默认值
 
 - **`_cube_roots()` 补 `%USERPROFILE%` 与 `C:/Users/*/STM32Cube/Repository` 通配**：本机实测

@@ -1,26 +1,35 @@
 ---
 name: stm32-dev
 description: |
-  STM32 全流程开发技能：环境自检→编译→烧录→调试→发现问题→改代码→重烧→继续验证，
-  循环直至功能正常才结束。**调试器通用**：J-Link / ST-Link(V3) / DAPLink(CMSIS-DAP) 插哪个用哪个
-  （自动探测，能力与坑见 PROBES.md），全系列 STM32。含芯片自动识别、SVD 寄存器解码、自动烧录+刷后校验、
-  观测手段分层（串口探针帧/RTT 上行/RTT 下行/DWT 打点/故障现场转储/黑匣子）、**开工前对照检查
-  （`preflight`：拿技能里的结论把现有工程扫一遍，机械项自动判、判不了的列人工清单）**、
-  空项目脚手架（`new`：自动搭 Makefile 工程 + 按调试器配好）、串口观测（`serial`）、27 个命令、
-  --json 输出；**调试思路（证据分级 / 只读优先 / 崩溃先取证 / 版本与后端能力）**；
-  器件级知识（寄存器与 CMSIS 纪律、中断与 NVIC、FreeRTOS、低功耗、内存与代码体积、
-  UART/I2C/SPI/CAN、看门狗与故障处理）见附录 EMBEDDED.md；附录 OBSERVE.md（观测手段）PITFALLS.md（125 条实战坑）与 PRACTICES.md（工程实践手册：
-  上电时序 / 协议从站 / 控制与标定 / 状态灯 / 台架测试分层 / 上位机 / 工程流程 / 硬件板级 / 多轴差异）、
-  PROBES.md（三种调试器各自的坑 / 可用工具 / 最强用法 / 降级路径）、SETUP.md（工具链怎么装、装在哪）。
-  适用前提：已有 GNU Make/CMake 工程，或用 `new` 现场生成；不负责 Keil/CubeIDE 工程生成
-  （那属于 stm32-development-workflow）。
+  STM32 开发、烧录与板级调试闭环：基础时钟/定时器/UART/SPI 等用 STM32CubeMX 配置并参考
+  匹配系列的 ST HAL/LL 标准代码；编译、烧录校验、观测、定位、修复后继续验证。
+  新项目首次使用先检查并更新本机技能，确认 DayLink、DAPLink/CMSIS-DAP、ST-Link 或 J-Link；
+  DayLink 先同步读取其仓库专属技能，按实际能力使用 RTT、故障快照和回归工具。
+  第一版代码即提供开发诊断输出，发布可关闭；含 preflight、芯片/SVD 识别、串口/RTT、故障现场
+  与 Make/CMake 项目支持。CubeMX 工程生成可结合 stm32cubemx 技能，Keil/CubeIDE 的完整构建流程
+  由对应工具技能处理。
 metadata:
   author: EricSun
-  version: 3.35.0
-  date: "2026-11-12"
+  version: 3.37.0
+  date: "2026-11-28"
 ---
 
 # STM32 Dev Skill（全流程生命周期版）
+
+## 首次进入新项目：先更新技能、确认探针
+
+本项目第一次调用本技能，**先读 [references/project-start.md](references/project-start.md)**：
+检查本机技能是否与官方仓库默认分支一致，过旧且工作区干净、可快进时自动更新，更新后重新读取技能。
+再确认调试器；用户未说明且工程没有记录时询问型号，DayLink 还需 USB/WiFi 方式。
+已有明确选择不重复问。用户使用 DayLink 时，先按 [references/daylink.md](references/daylink.md)
+同步读取 `TodayJin/DAY-LINK` 的 `skills/daylink-debugger/SKILL.md`，再使用其当前功能。
+
+```powershell
+python "$SKILL/scripts/sync_skill.py" self --apply --json
+```
+
+本地改动/分叉不覆盖；离线或认证失败明确报告未能确认最新，再做不依赖更新的工作。
+崩溃/挂死的紧急取证优先保留现场，不能因联网更新延误采集。
 
 ## 0. 先找现成方案，再考虑自己写（硬规则）
 
@@ -54,15 +63,32 @@ metadata:
 
 
 
+## 0.2 STM32 基础外设先用 CubeMX，按 ST 生成代码和例程实现
+
+配置时钟、TIM、UART/USART、SPI、I2C、DMA/NVIC 等基础外设时，**先读
+[references/cubemx-peripherals.md](references/cubemx-peripherals.md)**：精确芯片/封装与本板条件
+→ CubeMX 配置/校验 `.ioc` → 实际生成初始化代码 → 对照匹配版本 ST HAL/LL 例程
+→ 编译并逐项上板验证。保存 `.ioc`、工具/包版本和参考来源；不能以手写初始化或文本编辑 `.ioc`
+代替 CubeMX 校验。业务定制保存在用户区/独立模块，避免再生成覆盖。
+
+## 0.3 第一版代码就能输出启动、状态和错误位置
+
+新模块/最小工程起步即建立诊断通道，输出启动阶段、配置摘要、初始化结果、运行心跳及错误位置/错误码。
+早期通道未就绪先留 RAM 阶段/首错记录；日志必须有界，不能阻塞实时路径。
+开发默认开启，发布用编译开关/日志级别关闭；业务错误检查、超时和安全处理仍保留。
+具体接入与发布验证见 [references/development-diagnostics.md](references/development-diagnostics.md)。
+
 ## 概述
 一个**完整的 STM32 开发闭环**：环境自检 → 编译 → 烧录 → 调试 → 定位 → 改代码 → 重编译 → 重烧 → 继续验证，
-**循环到功能正常才结束**。不依赖 Keil/CubeIDE；调试器用 J-Link / ST-Link / DAPLink 任意一种
-（默认自动探测，`probe use` 能写进工程固定下来；三种的区别与注意事项见 PROBES.md）。
+**循环到功能正常才结束**。基础配置以 CubeMX 为基线，应用可沿用 Make/CMake；
+调试器用 DayLink / J-Link / ST-Link / DAPLink，先确认选择并按实际能力配观测。
+`probe use` 能保存三种现有后端；DayLink 专属命令按仓库技能直接调用（见 PROBES.md）。
 
 核心原则：**开发不是一次性的，是"发现-修复-重验"的循环**，直到验收标准达成才收尾。
 
 **观测优先原则**：优先用"固件自己上报"的通道（串口/CAN 探针帧、RTT 上行、DWT 打点）看**运行中的**系统；
-调试器只做"断点确认执行"和"单次现场快照"。选型与通用集成法见「🔬 观测手段分层」。
+会停核的调试读操作用于"断点确认执行"和"单次现场快照"；探针支持的 RTT、串口桥和非停核采样
+按其实际语义使用。选型与通用集成法见「🔬 观测手段分层」。
 
 **求助优先原则**：开发过程中，一旦缺少必要资料（板级原理图/引脚定义、外设手册、通信协议或帧格式、目标行为与验收标准、硬件/接线信息等），**先停下来向用户明确要**，不要自己埋头硬干或凭假设硬做。缺资料硬做 = 返工 + 走偏。要资料要说具体（哪个芯片/外设、哪份文档或截图、要什么），拿不到的先把能确定的做掉，并把剩余不确定处明确问用户，确认后再继续。
 
@@ -72,9 +98,10 @@ metadata:
 
 | 章节 | 什么时候看 |
 |---|---|
+| 首次进入新项目 / 第 0 步 | 检查更新、确认探针；DayLink 同步专属技能；CubeMX 配置与开发日志 |
 | ⛳ 开工前对照检查 | **接手任何已有工程的第一步**：`preflight` 拿技能里的结论把工程扫一遍（机械项自动判 + 人工清单） |
 | ⭐ 边改边测试 | **每次开工前必读**：一次只改一个变量 |
-| ✅ 调试正确姿势 | 铁律：调试器只做两件事、观测变量归属、寄存器纪律、**提问式排障（物理事实交给用户）**、**上电/标定/判定的安全默认态** |
+| ✅ 调试正确姿势 | 停核快照与运行时观测的区别、观测变量归属、寄存器纪律、**提问式排障**、**安全默认态** |
 | 🚑 卡死急救 | 命令卡住/连不上/板子像死了 → 先 `cleanup` |
 | 🧰 技能自检 & 脚手架 | preflight / selftest / init-rtt / init-fault / verify |
 | 🔬 观测手段分层 | 选哪种观测通道 + 通用集成法（RTT/DWT/故障转储/黑匣子） |
@@ -89,7 +116,8 @@ metadata:
 ## 完整流程
 
 ```
-⓿ preflight(开工前对照检查) → ① doctor(环境自检) → ② make(编译) → ③ flash(烧录) → ④ 调试观察(发现问题)
+新项目首次：技能更新 → 确认探针/DayLink技能 → CubeMX基础配置 + 开发诊断
+⓿ preflight(已有工程对照检查) → ① doctor(环境自检) → ② make(编译) → ③ flash(烧录) → ④ 调试观察(发现问题)
                                                               ↓
 ⑨ 全通过=结束  ←  ⑧ 重新验证(读变量/复测)  ←  ⑦ 重烧  ←  ⑥ 改代码  ←  ⑤ 定位根因
 ```
@@ -100,7 +128,11 @@ metadata:
 
 ## 🔌 第 0 步：选调试器（`probe`）与建工程
 
-**新工程开工前先问一句**：`probe detect` 看插着哪个 → 用一句话把结论说给用户听（「发现的是 ST-Link V3；它最强的是烧录校验、选项字节和救砖，实时日志比 J-Link 慢」）→ 问「就用它吗」。用户手上还没有探针时，把三种的取舍讲清楚（PROBES.md 第 0 节）再让他挑。**只有用户明确说没有某个条件（例如板子没引出 SWO、只有 4 针 SWD）才降级**，否则一律按这台探针的最强能力配。选完 `probe use <名>` 写进工程，后面全自动。
+**先问清本项目用什么调试器**（用户已说明/项目有记录则沿用），再用 `probe detect` 辅助确认身份与序列号。
+DayLink 用法先走 [references/daylink.md](references/daylink.md)，按当前专属技能使用原生 RTT、
+快照和结果断言等能力；普通 CMSIS-DAP、ST-Link、J-Link 见 PROBES.md。
+结合工具版本、接线和目标支持选择实际可用功能；普通后端用 `probe use <名>` 保存配置。
+DayLink 不冒充 J-Link，现有脚本也没有 `--probe daylink` 参数。
 
 ```bash
 "$SKILL/scripts/stm32-dev.py" probe list             # 三种调试器各自的能力 + 本机缺什么工具
@@ -109,12 +141,14 @@ metadata:
 "$SKILL/scripts/stm32-dev.py" probe info stlink      # 这台调试器的能力/注意事项/最强用法/降级路径
 "$SKILL/scripts/stm32-dev.py" setup --fix            # 一键体检 + 能自动补的直接补(写探针配置 / pip 装 pyserial·pyocd)
 "$SKILL/scripts/stm32-dev.py" setup --install        # 还缺编译器/openocd 时连系统包也自动装(winget/apt)
-"$SKILL/scripts/stm32-dev.py" new --dir . --device STM32G431CBT6   # 空文件夹 -> 分层工程骨架(能直接 make/flash)
+"$SKILL/scripts/stm32-dev.py" new --dir <独立空目录> --device STM32G431CBT6   # 可选构建骨架；外设配置仍用 CubeMX
 "$SKILL/scripts/stm32-dev.py" new --dir . --device AT32F405CCT7 --at32-lib <AT32F402_405 固件库>  # AT32 同理
 ```
 
-**目录是空的、或只有几个 `.c` 还没有构建系统时：这一步不用问用户，技能自己把工程搭起来。**
-`new --dir . --device <型号> [--probe <探针>]` 生成一套**分层工程骨架**（目录固定，业务代码不要堆在根目录）：
+**新 STM32 项目先用 CubeMX 建立 `.ioc` 并生成基础配置，保存基线后接入应用构建。**
+已有 `.ioc`/构建系统就沿用，不用 `new` 覆盖。需要补 Makefile 骨架时，
+`new --dir <独立空目录> --device <型号> [--probe <探针>]` 可生成以下分层骨架，
+再按 [CubeMX 接入说明](references/cubemx-peripherals.md) 合并生成代码：
 
     <工程>/
     ├── Makefile            构建 + flash/verify/reset/doctor（烧录走技能脚本）
@@ -130,10 +164,11 @@ metadata:
 **支持两种芯片来源**：
 - **STM32**：自动从本机 STM32Cube 包取 CMSIS/启动文件/system（找不到就提示装哪个包）；
 - **AT32F402/405**（雅特力）：需要 [AT32F402_405 固件库](https://gitee.com/arterytek/AT32F402_405_Firmware_Library)，用 `--at32-lib <库根目录>` 或环境变量 `AT32_FW_PATH` 指定；生成时把 CMSIS、设备头（`at32f402_405.h/def.h/conf.h`）、启动文件、system 源、`drivers/inc`、`drivers/src` 复制进 `external/`，Makefile 自动编译 `external/drivers/src`，并按精确型号（如 `AT32F405CCT7`）加 `-D`。
-型号写不全（比如只写 `STM32G431`）技能会自己补全封装/容量；芯片系列认不出来才会反问用户。
+探针所需设备别名可按工具规则补全；CubeMX 选型、封装和链接内存必须依据本板完整型号，
+不能把脚本的常见后缀推断当成实际器件容量/封装。
 
-**不用记这些**：插上哪个调试器技能就自动用哪个；配一次（写进工程）之后所有命令都走对的那条路。
-三种调试器的取舍、各自的坑、能用的额外工具 → **PROBES.md**；缺工具怎么装 → **SETUP.md**。
+确认并记录探针后，已有三种后端按工程配置选路；DayLink 专属能力直接调用匹配版本的 DayLink CLI。
+探针取舍、坑和额外工具 → **PROBES.md**；缺工具怎么装 → **SETUP.md**。
 
 ## ⛳ ⓿ 开工前对照检查（接手已有工程的第一步）
 
@@ -171,6 +206,7 @@ python3 .../stm32-dev.py preflight --json                         # CI / 脚本�
 **原则：一次只改一个变量，改一丁点就烧录+验证，验证过了才改下一处。绝不大改一堆再一起测。**
 
 ### 0. 新外设先对齐成熟参考实现
+MCU 内部外设的基础配置先走 CubeMX 和匹配 ST HAL/LL 标准代码（§0.2）；下面讨论外接芯片/模块的驱动参考。
 屏、传感器、DAC 这类外设，**先找一份公认能跑的驱动**（原厂例程 / Adafruit 这类成熟开源库）对着抄，再按自家引脚和 HAL 改写。要逐项对上的不只是命令序列，还有**SPI 模式（CPOL/CPHA）、位宽/数据方向、MADCTL 与行列偏移、时序延时**这些“看着无关”的参数——从零拼最容易错的就是它们，而现象往往是“全黑/无响应”，看不出错在哪。
 
 **参考实现的优先级：卖家/原厂的工程压缩包 ≈ 板厂例程 > 通用开源库。** 模块卖家网盘/商品附件里常直接带一份能跑的 Keil 工程，那是**这一块屏**的确定答案；通用库（Adafruit 等）只保证“同类控制器大致能跑”，不保证你这个子型号。拿不到就向用户要——“卖家例程 / 商品页附件 / 让客服发 `LCD_Init`”比继续盲试快一个数量级。
@@ -201,7 +237,8 @@ python3 scripts/netlist_pins.py board.tel --net PC4 PC5 PA7  # 反查：这几�
 6. **一次性测试结果存全局变量、主循环每帧重报**：RTT logger 是“抓到才打印”，复位后的开机日志经常在主机连上之前就写过去了（尤其 J-Link 空闲时），只靠 `reset` 后立刻抓不可靠。把 `g_fan_rpm[]`、`g_buzzer_done` 这类结果留成全局，在心跳帧里带一列重打，任何时刻接上都能读到。
 
 ### 1. 最小工程起手
-新板子/新外设排查，先写"最小能跑"工程（纯 USART 自发回环,什么都不挂），确认:**工具链能编译、能烧录、引脚能配置、能收发**。这一步不通过,后面全是白搭。
+新板子/新外设排查，先用 CubeMX 配出最小基础配置，加入启动/错误日志，再做最小链路测试
+（例如 USART 回环）；确认**能编译、能烧录、初始化有结果、引脚正确且能收发**。
 
 ### 2. 逐项加功能,每步必验
 ```
@@ -286,12 +323,12 @@ python3 scripts/netlist_pins.py board.tel --net PC4 PC5 PA7  # 反查：这几�
 
 ## ✅ 调试正确姿势（14 条铁律，含这次一整天换来的教训）
 
-**一句话：debug = 观察，不是动手；数据要靠"代码自己上报"，调试器只做"一次现场快照"和"断点确认执行"。**
+**运行数据优先由固件上报；会停核的调试操作用于现场快照和断点确认，不能拿冻结数据当实时值。**
 
-### 1. 调试器只做两件事
+### 1. 停核调试的用途
 - **① 断点确认程序执行**：`break 函数名` → `continue` → 命中 = 代码走到这了（顺序/分支验证）；
 - **② 单次现场快照**：halt 后读 PC / 调用栈 / 局部变量，看清"这一瞬间在哪、为什么"。
-- **绝不做**：连续读数据、改寄存器、测性能。
+- **不把停核快照当成**连续运行数据或性能测量；RTT、经核实的非停核采样按对应通道使用。
 
 ### 2. 看"在跑的数据"= 代码自己上报（非侵入）
 - 需要观测的**计数/时间戳/状态/时延** → **在固件里定义 volatile 全局**，在关键路径赋值；
@@ -307,7 +344,8 @@ python3 scripts/netlist_pins.py board.tel --net PC4 PC5 PA7  # 反查：这几�
 ### 4. 寄存器读写纪律
 - **读**：先核对地址（坑#19：各系列偏移/基址不同，查 `stm32XXXxx.h` struct 偏移）；注意**读有副作用的寄存器**（读 USART RDR 清 RXNE = 消费数据）。
 - **写：绝不用调试器**（坑#24）——测试引脚/外设行为用**固件自己配置**或写一次性测试固件；误写了立即复位/重烧，不分析污染态。
-- 要"改参数试行为"：改代码 → 重烧（本来就是唯一正路）。
+- 要"改参数试行为"：优先用固件已提供并检查范围的命令接口（例如 RTT 下行）；没有接口时改代码后重烧。
+  不能绕过固件接口直接改外设寄存器来证明业务代码正确。
 - **读全局变量前用 `nm` 现查地址**：每次 rebuild（哪怕只改一个文件）符号地址都会变。把上一版的地址硬编码进 `mem32 0x2000XXXX`，读到的是**别的变量**——现象是「值恒 0 / 恒垃圾 / 与业务对不上」，非常容易被误判成程序没跑或变量没赋值，白查一轮。每轮用 `arm-none-eabi-nm -n build/xxx.elf | grep <符号>` 现取；一次读多个符号时也按同一份 `nm` 输出生成地址列表。
 
 ### 5. 性能测量基准
@@ -452,6 +490,7 @@ python3 scripts/netlist_pins.py board.tel --net PC4 PC5 PA7  # 反查：这几�
 
 - 同一个操作在三种探针上能力不同（`PROBES.md` 的能力矩阵）：J-Link 有 RTT/GDB server，ST-Link 走 `STM32_Programmer_CLI`/OpenOCD，DAPLink 走 OpenOCD；某个命令在 A 上能用不代表 B 上能用。
 - **工具版本决定支持范围**：J-Link 软件版本、OpenOCD 版本与分支、`arm-none-eabi-gdb` 版本、SVD 版本（系列/封装要对得上，坑 #4）、Cube 固件包版本。报"不支持/连不上/没这个功能"之前，先 `doctor` + 看版本，并在结论里写明版本。
+- DayLink 先同步读取仓库专属技能并核对实际 CLI 版本；不能把通用 DAPLink 表里的限制套给它（见 `references/daylink.md`）。
 - 探针固件也影响连接与速率：升级/降级前先记录当前版本，出问题能用版本排除。
 
 ### 14. 观测与结论的边界：别把"我读到的"当成"它发生的"
@@ -635,6 +674,7 @@ make flash             # 重烧
 - 目标功能全通过 → 收尾记录。
 - 仍有问题 → 回⑤ 继续循环。
 - 验收检查：变量初始化正确、协议转换数值正确、无 HardFault。
+- 发布时可关闭开发日志/测试入口；确认不影响业务错误检查和安全处理，开发与发布配置分别编译并按条件复测（见 `references/development-diagnostics.md`）。
 
 ---
 
@@ -663,9 +703,13 @@ make flash             # 重烧
 
 | 文件 | 内容 | 什么时候读 |
 |---|---|---|
+| [references/project-start.md](references/project-start.md) | 新项目首次检查/更新技能、确认并记录探针、开发证据 | 本项目第一次调用技能时 |
+| [references/cubemx-peripherals.md](references/cubemx-peripherals.md) | CubeMX `.ioc` 生成/再生成、ST HAL/LL 参考和各外设检查/验收 | 配时钟、TIM、UART、SPI、I2C、DMA/NVIC 等基础外设前 |
+| [references/development-diagnostics.md](references/development-diagnostics.md) | 首版即有日志、早期故障记录、有界输出、发布开关 | 写第一版代码、新增模块、缺日志或准备发布时 |
+| [references/daylink.md](references/daylink.md) | 同步读取 DayLink 仓库最新专属技能、版本核对和能力选择 | 用户选择 DayLink 探针时 |
 | `OBSERVE.md` | **观测手段分层**：串口探针帧 / RTT 上行 / RTT 下行 / DWT 打点 / 故障现场转储 / 黑匣子，含通用集成法 | 要接观测通道、或不确定该用哪种时 |
 | `EMBEDDED.md` | **器件级知识手册**：寄存器与 CMSIS 纪律 / 中断与 NVIC / FreeRTOS 用法 / 低功耗 / 内存与代码体积 / UART·I2C·SPI·CAN / 看门狗与故障处理 / 上车核对清单 | 写驱动、上 RTOS、做低功耗、优化体积、评审代码或选型时 |
-| `PROBES.md` | **三种调试器**（J-Link / ST-Link / DAPLink）各自的：能力表、注意事项、能用的工具、最强用法、降级路径 | 换/买调试器、某个命令报"没探针"、想用某个高级功能时 |
+| `PROBES.md` | DayLink 专属技能入口与三种通用后端（J-Link / ST-Link / DAPLink）的能力、注意事项和工具 | 换/买调试器、某个命令报"没探针"、想用某个高级功能时 |
 | `SETUP.md` | **工具链怎么装**：CubeCLT / STM32CubeProgrammer / OpenOCD / pyOCD / Cube 固件包 / 驱动 | 新机器、缺工具、探针认不出来时 |
 | `references/h743-hal-bringup.md` | **H743 裸机工程 bring-up**：`new` 内存参数、接 Cube HAL（Makefile/conf/按需模块）、时钟树单独一次改（480MHz 顺序与 PLL 取值）、无时钟⇒SWD 失联与 BOOT0 救砖、不用外设的时钟/时基验收、**假硬件 + RTT 断言自测** | 新工程 bring-up、要先把逻辑跑通、调试口连不上时 |
 | `references/spi-display-touch-bringup.md` | **SPI 彩屏 + 电容触摸全套**：CS 粒度阶梯与提速顺序、**SPI DMA 提速（必配 SPIx 中断 + AXI 缓冲，否则卡死；实测整屏 47ms/整页 193ms）**、MADCTL 四向自检、行缓冲按最大宽度开、**裁剪用运行时宽高**、整字一次 DMA、局部重刷、背光时序、**GT911 读点后必清 0x814E（不清就永远返回同一个点）**、**幽灵触点锁死（空闲时点计数在涨+坐标恒定 → 双清 + 重跑复位时序）**、厂家 `.cfg` 配置写入、两点靶点标定 + 标定存 Flash、沿触发点击（**pressed 标志在所有松手路径上都要清**）、卖家多压缩包先列全再解压、标定带配置版本、**先做 sys_api 接口层再排布局** | 点带触摸的 SPI 屏、“坐标不变/触摸没反应”、只能点第一次、刷新率不够、要改 UI 布局时 |
@@ -683,7 +727,7 @@ make flash             # 重烧
 1. 烧录/校验都走命令行，图形界面拿不到返回码：J-Link 用 `JLink.exe`、ST-Link 用 `STM32_Programmer_CLI -w -v`、DAPLink 用 `openocd ... program verify`（插哪个用哪个，`probe list` 看现状）
 2. 设备名要完整：`STM32H743VI`（不是 `STM32H743`）
 3. **板子跑旧固件**是最常见的假 bug → `verify` 命令一键比对
-4. 调试器只做两件事：断点确认执行、单次现场快照；**别用它连续读数据**（halt 后全是冻结快照）
+4. 停核调试用于断点与单次现场快照；实时日志用 RTT/串口等适用通道，不拿 halt 后冻结值当运行数据
 5. `detach` ≠ 恢复运行（命令已默认 `monitor go`，但概念要记住）
 6. **烧录脚本里 `r` 与 `g` 之间不能省 `Sleep`**：`g` 后立刻 `exit` 会把核留在复位态 → "烧完板子像死了、串口一个字不回"（坑 #80）；烧完先等 1s，纯主机侧确认在跑
 7. 绝不用调试器**写**外设寄存器做测试（污染现场，无法区分是代码还是你干的）
@@ -710,21 +754,24 @@ make flash             # 重烧
 
 ---
 
-## 结构（技能完全自包含，换环境也能用）
-本技能**不依赖任何外部文档/路径**——工具自动定位、芯片自动识别、SVD 自动查找、踩坑记录都在附录里。
+## 结构与外部工具
+核心 CLI 与现有参考随技能分发；工具自动定位、芯片/SVD 自动查找。
+基础配置另需 CubeMX/匹配 Cube 包；首次更新需 Git/联网；DayLink 使用其仓库最新专属技能。
 
 ```
 stm32-dev/
 ├── SKILL.md            (本文件: 流程 + 方法论 + 命令用法 + 十条速查)
-├── PROBES.md           (附录: 三种调试器 —— 能力/注意事项/可用工具/最强用法/降级路径)
+├── PROBES.md           (附录: DayLink 入口 + 三种通用后端的能力与用法)
 ├── SETUP.md            (附录: 工具链怎么装 + 驱动 + 环境变量)
 ├── OBSERVE.md          (附录: 观测手段分层 + 通用集成法)
 ├── EMBEDDED.md         (附录: 器件级知识 —— 寄存器/中断/RTOS/低功耗/内存与体积/通信协议/可靠性)
 ├── PITFALLS.md         (附录: 125 条实战坑 + 主题索引)
 ├── PRACTICES.md        (附录: 工程实践手册 —— 上电时序/协议从站/控制与标定/状态灯/台架/上位机/流程/硬件板级)
 ├── CHANGELOG.md        (版本演进)
+├── references/         (按需读取的专题，含项目首次使用/CubeMX/开发诊断/DayLink)
 └── scripts/
     ├── stm32-dev.py    (单文件引擎, 27 个命令, 仅标准库*; --json 输出)
+    ├── sync_skill.py   (首次使用检查/快进更新本技能，或同步 DayLink 专属技能；标准库 + Git)
     ├── netlist_pins.py (从 EasyEDA .tel/.enet 导出「元件.脚 → 网络」, 核固件引脚配置用)
     ├── lvgl_font_subset_check.py (校验 LVGL 子集字体覆盖源码里全部汉字; 缺字直接给重建命令)
     └── jlink_speed_sweep.sh  (SWD 速率扫描: 各档读回比 md5 + 计时, 定探针最高可用速度)

@@ -1,8 +1,13 @@
 # stm32-dev —— STM32 全流程开发技能
 
-> **探针无关**：J-Link / ST-Link(V2·V3) / DAPLink(CMSIS-DAP) 插哪个用哪个，技能自己认、
-> 自己选最合适的工具链，覆盖「环境自检 → 编译 → 烧录 → 调试 → 发现问题 → 改代码 →
+> **按探针能力开发**：DayLink / J-Link / ST-Link(V2·V3) / DAPLink(CMSIS-DAP)，确认型号后
+> 配置合适的工具与观测通道，覆盖「环境自检 → 编译 → 烧录 → 调试 → 发现问题 → 改代码 →
 > 重烧 → 继续验证」的完整闭环，循环直至功能正常才结束。
+
+新项目首次使用先检查并更新本机技能，确认具体调试器；**DayLink** 从
+`TodayJin/DAY-LINK` 同步读取最新专属技能，再使用其原生 RTT、故障取证与回归能力。
+STM32 时钟/TIM/UART/SPI 等基础配置先用 **STM32CubeMX** 生成，参考匹配系列 ST HAL/LL 标准代码；
+第一版代码即有启动/错误日志，发布可用编译开关关闭。
 
 ## 这是什么
 
@@ -20,6 +25,11 @@
 | `PRACTICES.md` | **工程实践手册**（正向）：上电与初始化时序 / 从站与总线协议 / 控制·标定·夹持判定 / 状态灯与现场可观测性 / 台架测试分层 / 上位机与 SDK / 工程流程 / 硬件板级 / 多轴差异 / 可以直接抄的东西 / 已知缺口 |
 | `CHANGELOG.md` | 版本演进 |
 | `scripts/stm32-dev.py` | 单文件引擎，27 个命令，**仅标准库**（只有 `rtt-send` 需可选的 `pylink-square`，串口观测需 `pyserial`），支持 `--json` |
+| `scripts/sync_skill.py` | 新项目首次检查/快进更新技能，或拉取/同步 DayLink 专属技能；仅标准库 + Git |
+| `references/project-start.md` | 首次更新、探针确认与新项目起步 |
+| `references/cubemx-peripherals.md` | CubeMX `.ioc`/生成代码、ST 标准例程与各外设验收 |
+| `references/development-diagnostics.md` | 开发诊断输出、早期错误留存与发布开关 |
+| `references/daylink.md` | DayLink 专属技能同步与能力路由 |
 
 `PITFALLS.md` 记「怎么被坑」，`PRACTICES.md` 记「怎么做对」，`EMBEDDED.md` 记「器件本身怎么用才不出事」—— 三份互补。
 
@@ -46,15 +56,19 @@ python scripts/stm32-dev.py setup --install      # 缺编译器/openocd 时自�
 ## 快速上手
 
 ```bash
-# 1) 插上调试器，让它自己认（顺手告诉你这个探针最强能干什么）
+# 0) 本项目首次使用：检查/快进更新技能，更新后重新读取 SKILL.md
+python scripts/sync_skill.py self --apply --json
+
+# 1) 先确认用户使用的调试器；自动探测辅助锁定身份/序列号
 python scripts/stm32-dev.py probe detect
 python scripts/stm32-dev.py probe info stlink     # 三种都有一份说明书
 
 # 2) 记住用哪个，写进工程（之后所有命令自动按它选路）
 python scripts/stm32-dev.py probe use stlink
 
-# 3) 空目录一键出可编译工程（照 Cube 固件包里的 CMSIS + 启动文件 + 链接脚本）
-python scripts/stm32-dev.py new --dir D:\proj\blink --device STM32G431CBT6
+# 3) 先用 CubeMX 配置精确芯片的 .ioc 并实际生成，再对照 ST HAL/LL 例程
+# 如需额外 Makefile 骨架，在独立空目录生成后整合；new 不代替 CubeMX 配置
+# 第一版代码同时加入启动/初始化/错误日志；开发默认启用
 
 # 4) 开工前体检
 python scripts/stm32-dev.py doctor --elf build/xxx.elf
@@ -90,6 +104,9 @@ rtt-send blackbox init-rtt init-fault cleanup  selftest build-verify
 - 不负责 Keil / CubeIDE 工程生成（那属于 `stm32-development-workflow`）
 
 ## 版本
+
+**3.37.0**（2026-11-28）—— 新项目首次检查/更新技能；STM32 基础外设采用 CubeMX 与 ST 标准代码；
+首版即有开发诊断、发布可关闭；确认探针并从 DayLink 仓库同步读取专属技能，按当前能力使用 RTT/取证/回归。
 
 **3.35.0**（2026-11-12）—— 实测反馈（DayLink 项目）：`read` 读不到符号时给可操作提示并以非零退出；
 文档写清 **read 会 halt**（实时链路中途改用 RTT/串口探针帧）；`flash --timing` 打印烧录/校验耗时；
