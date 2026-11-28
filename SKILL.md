@@ -10,7 +10,7 @@ description: |
   由对应工具技能处理。
 metadata:
   author: EricSun
-  version: 3.37.0
+  version: 3.37.1
   date: "2026-11-28"
 ---
 
@@ -102,7 +102,7 @@ python "$SKILL/scripts/sync_skill.py" self --apply --json
 | ⛳ 开工前对照检查 | **接手任何已有工程的第一步**：`preflight` 拿技能里的结论把工程扫一遍（机械项自动判 + 人工清单） |
 | ⭐ 边改边测试 | **每次开工前必读**：一次只改一个变量 |
 | ✅ 调试正确姿势 | 停核快照与运行时观测的区别、观测变量归属、寄存器纪律、**提问式排障**、**安全默认态** |
-| 🚑 卡死急救 | 命令卡住/连不上/板子像死了 → 先 `cleanup` |
+| 🚑 连接占用处理 | 崩溃先保留现场；确认残留进程阻塞连接时再定向 `cleanup` |
 | 🧰 技能自检 & 脚手架 | preflight / selftest / init-rtt / init-fault / verify |
 | 🔬 观测手段分层 | 选哪种观测通道 + 通用集成法（RTT/DWT/故障转储/黑匣子） |
 | 🔎 调试思路（证据优先） | 下结论前先看它：证据分级、变更前说清四件事、崩溃先取证、版本/后端能力 |
@@ -468,7 +468,8 @@ python3 scripts/netlist_pins.py board.tel --net PC4 PC5 PA7  # 反查：这几�
 
 ### 11. 只读优先；变更前把四件事说清楚
 
-调试的第一动作永远是**只读**（探测/读状态/读内存/读寄存器/看输出），确认现状后才允许动。**顺序固定：探测与版本 → 只读状态 → 再操作**（先 `doctor` / `probe list` / `verify`，确认目标与探针是不是你以为的那个，再连、再改）。
+普通调试先只读确认现状（探测/状态/内存/寄存器/输出）：探测与版本 → 只读状态 → 再操作。
+已有崩溃/挂死现场按 §12 优先在现有会话取证，暂缓更新、完整体检、校验或会话清理。
 
 - **变更类操作**（烧录、擦除、写内存/寄存器、复位、RTT 下行、改时钟/看门狗）执行前，先在回复里写清：**改哪个目标、用哪个探针、动哪个文件或地址范围、为什么必须动**。接了电机/执行器的板子，先 `--dry-run`。
 - **不拿"命令发出去了"当成功**：成功 = 读回值对、`VERIFY` 一致、退出码 0、有具体输出。只看到"send ok / 载入完成"就宣布成功，是本技能反复吃过的假象（坑 #9、#80）。
@@ -479,11 +480,11 @@ python3 scripts/netlist_pins.py board.tel --net PC4 PC5 PA7  # 反查：这几�
 
 复位会冲掉唯一现场。固定顺序（每一步都留输出）：
 
-1. **先别复位、先别重烧**；`cleanup` 只清残留进程，不动目标。
-2. **halt 取核状态**：PC / SP / LR；SCB 故障寄存器一次取齐（CFSR `0xE000ED28`、HFSR `0xE000ED2C`、MMFAR `0xE000ED34`、BFAR `0xE000ED38`、SHCSR `0xE000ED24`、CPUID `0xE000ED00`），用 `svd` 解码位域。
-3. **取调用栈**：`info` 的 backtrace；栈被打坏时退到 `blackbox`（`.noinit` 上次现场，见 OBSERVE.md §5）或读异常帧（`init-fault` 模板）。
-4. **地址映射到源码**：`arm-none-eabi-addr2line -e build/xxx.elf -f -C <PC/LR>`；没有调试信息就明说"只能定位到函数"。
-5. **先分类再动手**：用法错误（CFSR 的 `UNDEFINSTR/INVSTATE/INVPC`）、总线错误（BFAR 非 0 → 地址）、存储错误（MMFAR 非 0 → MPU/非法访问）、未定义指令、看门狗复位（复位标志 + `g_boot_stage`）—— 分类决定下一步查什么。
+1. **先别复位、先别重烧、先别清理正在取证的调试会话**。优先复用已有 GDB/OpenOCD 会话；新连接先核对目标配置不会复位。
+2. **在同一会话 halt 取核状态**：PC / SP / LR、可用的 MSP/PSP；对支持这些寄存器的 Cortex-M，SCB 故障寄存器一次取齐（CFSR `0xE000ED28`、HFSR `0xE000ED2C`、MMFAR `0xE000ED34`、BFAR `0xE000ED38`、SHCSR `0xE000ED24`、CPUID `0xE000ED00`）。GDB 可用 `info registers`、`bt`、`x/6wx 0xE000ED24`。
+3. **取调用栈与异常帧**：普通 `info/read` 默认会恢复运行，取证时使用已有交互会话；使用 CLI 则显式 `--keep-halted` 并核对后端退出语义。栈损坏时读取已有黑匣子，不在现场生成/烧入新故障模板。
+4. **地址映射到源码**：区分停在 handler 中的当前 PC/LR 与根据 EXC_RETURN、栈布局有效性提取的异常帧 PC/LR；用匹配现板固件的 ELF 执行 `arm-none-eabi-addr2line -e build/xxx.elf -f -C <异常帧PC/LR>`。不能把普通 C handler 的当前 SP 当成未改动的硬件异常帧。
+5. **先分类再动手**：按 CFSR/HFSR 故障位区分用法/总线/存储错误等；**仅当 `CFSR.BFARVALID=1` 才解释 BFAR，`CFSR.MMARVALID=1` 才解释 MMFAR**，地址 0 也可能有效。标志可能残留，结合当前异常号与栈判断；看门狗复位看复位原因和阶段记录。
 6. 取完证据、写进结论（含原始寄存器值）之后，才允许复位/改代码/重烧。
 
 ### 13. 能力随版本和后端变：先查版本，再下"不支持"的结论
@@ -555,7 +556,9 @@ make flash    # 若工程已配
 只打印「将要执行的命令 + 技能给你选了哪条路」，板子一点都不碰（退出码 0）。确认无误再去掉它真执行。
 
 **烧 bin 不烧 hex**：hex 路径实测会漏写全 0x00 的连续字节（板上读回 0xFF），表现为 `verify` 报「几个字节不同」而怎么重烧都一样。改用 `loadbin <bin> 0x08000000`，并在同一条脚本里跟 `Sleep 200` → `r` → `g`。
-**烧完/读过之后一定 `r`+`g`**：`loadbin`/`verify`/`read`/`info` 都会留 CPU 在 halt；不显式运行就判“固件没跑”，会误判成硬件坏。细节与现场判据见 `references/h7-flash-and-halt-triage.md`。
+**按实际命令处理运行状态**：原生烧录流程完成后确认目标是否已运行；`read/info` 默认读完恢复运行，
+`--keep-halted` 用于取证。不能把“读过一次”当作必须复位的理由；崩溃现场保存完之前不 `reset/r/g`。
+细节见 `references/h7-flash-and-halt-triage.md`。
 
 ### 📡 串口观测（`serial`：不占调试器，换任何探针都一样用）
 ```bash
@@ -608,13 +611,15 @@ RTT 控制块地址：`arm-none-eabi-nm <elf> | grep _SEGGER_RTT`（技能默认
 
 **崩溃 / HardFault / 挂死：先按铁律 §12 取证（halt → SCB 故障寄存器 → 栈 → `addr2line` → 分类），取完证据再复位或重烧 —— 复位会冲掉唯一现场。**
 
-### 🚑 卡死急救（第一反应就敲这个）
+### 🚑 连接占用处理（崩溃先取证）
 ```bash
-"$SKILL/scripts/stm32-dev.py" cleanup               # 默认只清本工具自己启的常驻 server(安全)
+"$SKILL/scripts/stm32-dev.py" cleanup               # 仅在确认残留阻塞时清本工具的 server
 "$SKILL/scripts/stm32-dev.py" cleanup --dry-run     # 只看不杀
 "$SKILL/scripts/stm32-dev.py" cleanup --all --force # 全局清场: 强杀所有 J-Link 进程(会打断 IDE/别的会话)
 ```
-**任何"连不上/命令卡住/板子像死了"，先跑 cleanup，再谈别的** —— 十次有八次是残留进程占着 J-Link（`JLinkRTTLogger` 退出会留下 `JLinkGUIServer`）。注意：**杀包装脚本的父进程 ≠ 杀子进程**，用 Python/后台任务包一层启动 RTT 客户端时，客户端会变孤儿继续占设备。
+**先区分目标故障与探针占用**：已有崩溃会话先留现场，不清理它。确认为无用残留阻塞连接时，
+先 `cleanup --dry-run` 核对，再定向清理；关闭调试服务可能影响目标运行状态。
+`JLinkRTTLogger` 可能留下 `JLinkGUIServer`，包装进程退出也未必结束子进程，必要时核对真实占用进程。
 
 **cleanup 之后板子还是 "死"（ping 不通、界面不刷、触摸没反应）→ halt 拿 PC 定方向，别猜**：
 
@@ -733,7 +738,7 @@ make flash             # 重烧
 7. 绝不用调试器**写**外设寄存器做测试（污染现场，无法区分是代码还是你干的）
 8. 读寄存器前先核对地址（各系列偏移/基址不同）
 9. 观测变量只能由主机侧清零，业务代码不许清
-10. 命令卡死/连不上 → 先 `cleanup`（残留 J-Link 进程独占设备）
+10. 命令卡死/连不上 → 先分清目标现场与残留占用；崩溃先取证，确认无用残留后才 `cleanup`
 
 ## 环境变量
 | 变量 | 默认 | 说明 |

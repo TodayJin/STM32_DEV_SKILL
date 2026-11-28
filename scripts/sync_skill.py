@@ -5,13 +5,16 @@ No board access. Updates only clean default-branch checkouts by fast-forward.
 """
 
 import argparse
+import contextlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 from urllib.parse import urlsplit
+import uuid
 
 
 SOURCES = {
@@ -70,10 +73,16 @@ def _clean(repo):
     return not _git(repo, "status", "--porcelain", "--untracked-files=normal")
 
 
+def _same_checkout(repo, branch, revision):
+    return (_git(repo, "branch", "--show-current") == branch
+            and _git(repo, "rev-parse", "HEAD") == revision and _clean(repo))
+
+
 def sync_repository(repo, expected_url, apply=False):
     """Return a verifiable result, preserving local edits and published history."""
     repo = Path(repo).resolve()
     result = {"repo": str(repo), "ok": False, "latest": False, "changed": False}
+    fetch_ref = None
     try:
         if not (repo / ".git").exists():
             raise SyncError("unmanaged", "No Git metadata at this skill root; cannot verify/update an archive in place.")
@@ -95,33 +104,67 @@ def sync_repository(repo, expected_url, apply=False):
             raise SyncError("dirty", "Local edits/untracked files present; preserve them before updating.")
         if branch != default[1]:
             raise SyncError("wrong_branch", "Checkout is detached or not on the remote default branch; no automatic switch.")
+        if not _same_checkout(repo, branch, result["local_commit"]):
+            raise SyncError("changed_during_check", "Checkout changed during the check; retry after reviewing it.")
         if result["local_commit"] == revision[1]:
             result.update(ok=True, latest=True, status="up_to_date")
             return result
         if not apply:
             result.update(ok=True, status="different", message="Revisions differ; --apply checks ancestry before any update.")
             return result
-        _git(repo, "fetch", "--no-tags", "origin", "refs/heads/" + default[1])
-        fetched = _git(repo, "rev-parse", "FETCH_HEAD")
+        # FETCH_HEAD is shared with unrelated fetches in this repository.
+        fetch_ref = "refs/stm32-dev-sync/" + uuid.uuid4().hex
+        _git(repo, "fetch", "--no-tags", "--no-write-fetch-head", "origin",
+             "refs/heads/%s:%s" % (default[1], fetch_ref))
+        fetched = _git(repo, "rev-parse", fetch_ref)
         result["remote_commit"] = fetched
         # The remote may advance between ls-remote and fetch; use the fetched revision.
-        if _git(repo, "rev-parse", "HEAD") != result["local_commit"] or not _clean(repo):
+        if not _same_checkout(repo, branch, result["local_commit"]):
             raise SyncError("changed_during_check", "Checkout changed during the check; retry after reviewing it.")
         counts = _git(repo, "rev-list", "--left-right", "--count", "HEAD..." + fetched).split()
         ahead, behind = map(int, counts)
         result.update(ahead=ahead, behind=behind)
         if ahead:
             raise SyncError("local_commits", "Local commits are ahead/diverged; no reset, rebase or forced update performed.")
+        if not _same_checkout(repo, branch, result["local_commit"]):
+            raise SyncError("changed_during_check", "Checkout changed before update; retry after reviewing it.")
         if behind:
-            _git(repo, "merge", "--ff-only", fetched)
+            _git(repo, "merge", "--ff-only", "--no-overwrite-ignore", fetched)
             result["changed"] = True
         result["local_commit"] = _git(repo, "rev-parse", "HEAD")
-        if result["local_commit"] != fetched or not _clean(repo):
+        result["branch"] = _git(repo, "branch", "--show-current")
+        if result["branch"] != branch or result["local_commit"] != fetched or not _clean(repo):
             raise SyncError("verification_failed", "Checkout does not match the fetched clean revision.")
         result.update(ok=True, latest=True, status="updated" if behind else "up_to_date")
     except SyncError as exc:
         result.update(status=exc.status, message=str(exc))
+        if result.get("local_commit"):
+            with contextlib.suppress(SyncError):
+                result["local_commit"] = _git(repo, "rev-parse", "HEAD")
+                result["branch"] = _git(repo, "branch", "--show-current")
+    finally:
+        if fetch_ref:
+            with contextlib.suppress(SyncError):
+                _git(repo, "update-ref", "-d", fetch_ref)
     return result
+
+
+def _install_daylink(repo, url):
+    """Publish a complete cache only after clone and sparse checkout succeed."""
+    repo.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".daylink-install-", dir=repo.parent) as temporary:
+        staging_root = Path(temporary).resolve()
+        if staging_root.parent != repo.parent:
+            raise SyncError("wrong_root", "Staging directory escaped the requested cache parent.")
+        staged = staging_root / "checkout"
+        _git(staging_root, "clone", "--filter=blob:none", "--sparse", url, str(staged), timeout=55)
+        _git(staged, "sparse-checkout", "set", "--no-cone", *DAYLINK_PATHS)
+        if not (staged / "skills/daylink-debugger/SKILL.md").is_file():
+            raise SyncError("missing_skill", "Upstream checkout lacks the DayLink skill entrypoint.")
+        if repo.exists():
+            raise SyncError("changed_during_check", "Cache destination appeared during installation; it was preserved.")
+        # Both paths are within the explicitly requested cache parent.
+        staged.rename(repo)
 
 
 def main(argv=None):
@@ -143,9 +186,7 @@ def main(argv=None):
             result = {"ok": True, "latest": False, "changed": False, "status": "not_installed", "repo": str(repo)}
         else:
             try:
-                repo.parent.mkdir(parents=True, exist_ok=True)
-                _git(repo.parent, "clone", "--filter=blob:none", "--sparse", SOURCES[args.source], str(repo), timeout=55)
-                _git(repo, "sparse-checkout", "set", "--no-cone", *DAYLINK_PATHS)
+                _install_daylink(repo, SOURCES[args.source])
                 cloned = True
             except (SyncError, OSError) as exc:
                 result = {"ok": False, "latest": False, "changed": False,

@@ -105,6 +105,9 @@ rtt-send blackbox init-rtt init-fault cleanup  selftest build-verify
 
 ## 版本
 
+**3.37.1**（2026-11-28）—— 更新时保护 ignored 本地文件、隔离并发抓取的引用并复核分支；
+DayLink 首次下载失败可重试；修正 HardFault 的现场保全、读取后运行状态和故障地址有效性说明。
+
 **3.37.0**（2026-11-28）—— 新项目首次检查/更新技能；STM32 基础外设采用 CubeMX 与 ST 标准代码；
 首版即有开发诊断、发布可关闭；确认探针并从 DayLink 仓库同步读取专属技能，按当前能力使用 RTT/取证/回归。
 

@@ -1,5 +1,14 @@
 # Changelog — stm32-dev 技能
 
+## 3.37.1 (2026-11-28) — 首次更新保护与故障现场说明复核
+
+- 自动快进不覆盖被 Git 忽略的本地文件；抓取使用本次独立 ref，避免其他 fetch 改写 `FETCH_HEAD` 影响目标提交。
+  更新前后复核分支/提交，状态发生并发变化时不报告“已确认最新”。
+- DayLink 首次克隆与稀疏检出在独立暂存目录完成后才移入缓存，下载中断不会留下无法直接重试的半成品入口。
+- 澄清 HardFault 先复用已有会话保留现场，默认 `read/info` 会恢复运行，不能读取后无条件复位；
+  故障地址按 BFARVALID/MMARVALID 解读，区分 handler 当前 PC/LR 与异常帧 PC/LR。
+- 新增 ignored 文件冲突、并发 fetch/分支切换及初次下载失败重试的回归测试。
+
 ## 3.37.0 (2026-11-28) — CubeMX 基线、首次技能更新、开发诊断与 DayLink 接入
 
 - STM32 时钟、TIM、UART/USART、SPI、I2C、DMA/NVIC 等基础配置先用 CubeMX 建立/校验 `.ioc` 并实际生成，

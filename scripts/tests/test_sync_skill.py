@@ -128,6 +128,83 @@ class SyncTests(unittest.TestCase):
         self.assertFalse(result["ok"] or result["latest"])
         self.assertEqual(result["status"], "git_error")
 
+    def test_ignored_file_collision_does_not_overwrite_local_data(self):
+        (self.checkout / ".git/info/exclude").write_text("private.cfg\n", encoding="utf-8")
+        local_file = self.checkout / "private.cfg"
+        local_file.write_text("local calibration\n", encoding="utf-8")
+        before = self.git(self.checkout, "rev-parse", "HEAD")
+        self.commit(self.writer, "private.cfg", "new upstream defaults\n")
+        self.git(self.writer, "push", "origin", "main")
+        result = sync.sync_repository(self.checkout, str(self.remote), apply=True)
+        self.assertFalse(result["ok"] or result["latest"])
+        self.assertEqual(local_file.read_text(), "local calibration\n")
+        self.assertEqual(self.git(self.checkout, "rev-parse", "HEAD"), before)
+
+    def test_unrelated_fetch_head_cannot_replace_our_update_revision(self):
+        latest = self.advance()
+        self.git(self.writer, "checkout", "-b", "feature")
+        other = self.commit(self.writer, "other-branch.txt", "not the default branch\n")
+        self.git(self.writer, "push", "origin", "feature")
+        real_git = sync._git
+        injected = False
+
+        def interleave(repo, *args, **kwargs):
+            nonlocal injected
+            value = real_git(repo, *args, **kwargs)
+            if args[0] == "fetch" and not injected:
+                injected = True
+                self.git(self.checkout, "fetch", "origin", "feature")
+            return value
+
+        with patch.object(sync, "_git", side_effect=interleave):
+            result = sync.sync_repository(self.checkout, str(self.remote), apply=True)
+        self.assertTrue(result["latest"], result)
+        self.assertEqual(result["local_commit"], latest)
+        self.assertNotEqual(result["remote_commit"], other)
+        self.assertFalse((self.checkout / "other-branch.txt").exists())
+        self.assertEqual(self.git(self.checkout, "for-each-ref", "refs/stm32-dev-sync/"), "")
+
+    def test_branch_switch_during_check_or_fetch_aborts_update(self):
+        self.advance()
+        before = self.git(self.checkout, "rev-parse", "HEAD")
+        real_git = sync._git
+        for phase in ("ls-remote", "fetch"):
+            with self.subTest(phase=phase):
+                injected = False
+                branch = "concurrent-" + phase
+
+                def interleave(repo, *args, **kwargs):
+                    nonlocal injected
+                    value = real_git(repo, *args, **kwargs)
+                    if args[0] == phase and not injected:
+                        injected = True
+                        self.git(self.checkout, "checkout", "-b", branch)
+                    return value
+
+                with patch.object(sync, "_git", side_effect=interleave):
+                    result = sync.sync_repository(self.checkout, str(self.remote), apply=True)
+                self.assertEqual(result["status"], "changed_during_check", result)
+                self.assertEqual(result["branch"], branch)
+                self.assertFalse(result["latest"])
+                self.assertEqual(self.git(self.checkout, "rev-parse", "HEAD"), before)
+                self.git(self.checkout, "checkout", "main")
+
+    def test_final_branch_switch_is_not_reported_as_verified(self):
+        self.advance()
+        real_git = sync._git
+
+        def interleave(repo, *args, **kwargs):
+            value = real_git(repo, *args, **kwargs)
+            if args[0] == "merge":
+                self.git(self.checkout, "checkout", "-b", "switched-after-merge")
+            return value
+
+        with patch.object(sync, "_git", side_effect=interleave):
+            result = sync.sync_repository(self.checkout, str(self.remote), apply=True)
+        self.assertEqual(result["status"], "verification_failed", result)
+        self.assertFalse(result["latest"])
+        self.assertEqual(result["branch"], "switched-after-merge")
+
     def test_github_transport_identity(self):
         expected = sync._identity("https://github.com/TodayJin/STM32_DEV_SKILL.git")
         self.assertEqual(sync._identity("ssh://git@ssh.github.com:443/TodayJin/STM32_DEV_SKILL.git"), expected)
@@ -161,6 +238,26 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(result["status"], "not_installed")
         self.assertFalse(destination.exists())
+
+    def test_failed_initial_sparse_checkout_can_be_retried(self):
+        self.commit(self.writer, "skills/daylink-debugger/SKILL.md", "# DayLink\n")
+        self.git(self.writer, "push", "origin", "main")
+        destination = self.base / "retry-cache"
+        real_git = sync._git
+
+        def fail_sparse(repo, *args, **kwargs):
+            if args[:2] == ("sparse-checkout", "set"):
+                raise sync.SyncError("unavailable", "Simulated transient sparse checkout failure")
+            return real_git(repo, *args, **kwargs)
+
+        with patch.dict(sync.SOURCES, {"daylink": str(self.remote)}), contextlib.redirect_stdout(io.StringIO()):
+            with patch.object(sync, "_git", side_effect=fail_sparse):
+                code = sync.main(["daylink", "--repo", str(destination), "--apply", "--json"])
+            self.assertEqual(code, 1)
+            self.assertFalse(destination.exists())
+            code = sync.main(["daylink", "--repo", str(destination), "--apply", "--json"])
+        self.assertEqual(code, 0)
+        self.assertTrue((destination / "skills/daylink-debugger/SKILL.md").is_file())
 
 
 if __name__ == "__main__":
